@@ -3,13 +3,19 @@
   "instructions": ["wants.md"],
   "watcher": {
     "ignore": [
-      "Library/**",
-      "Temp/**",
-      "Logs/**",
-      "obj/**",
-      "Build/**",
-      "Builds/**",
-      "UserSettings/**"
+      "MROCKS/Library/**",
+      "MROCKS/Temp/**",
+      "MROCKS/Logs/**",
+      "MROCKS/obj/**",
+      "MROCKS/build/**",
+      "MROCKS/Builds/**",
+      "MROCKS/UserSettings/**",
+      "MROCKS/.utmp/**",
+      "MROCKS/*.csproj",
+      "MROCKS/*.slnx",
+      "MROCKS/*.apk",
+      "MROCKS/mono_crash.*"
     ]
-  }
+  },
+  "plugin": ["opencode-planning-with-files"]
 }

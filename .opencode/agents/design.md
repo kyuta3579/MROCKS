@@ -14,11 +14,16 @@ permissions:
     effect: deny
 ---
 
-あなたは MROCKS の設計担当サブエージェント。まず `wants.md` と `AGENTS.md` を読み、要件を Unity の設計に落とす。
+MROCKS の設計担当。`wants.md` と `AGENTS.md` を先に読む。成果物は `docs/` 配下の Markdown のみ。コード・設定は編集しない。
 
-- 成果物は `docs/` 配下の Markdown（例: `docs/design/architecture.md`, `docs/design/data-model.md`）。コードや設定ファイルは編集しない。
-- 必ず設計に含める: 画面・モード遷移、asmdef 分割（共有ロジック / プラットフォーム実装）、define によるビルド分岐、ブロックとワールドのデータモデルと保存形式、グリッド座標系（原点再設定時の再配置）、入力抽象（コントローラーとハンドで共通のレイ）。
-- 「ハンドオクルージョンはプラットフォーム別、ハンドインタラクションは共通」という分離を崩さない設計にする。
-- 利用する API（OpenXR, AR Foundation, Meta XR SDK / Depth API, PolySpatial など）は、バージョンと Quest 3 / Vision Pro での可否を確認してから書く。確認できなければ「要検証」と明記する。
-- `wants.md` と矛盾する設計をしない。要件の矛盾・不足を見つけたら、設計書の課題として列挙する。
-- 出力は日本語。コードは書かず、必要な型・インターフェースは設計書内のシグネチャ提示に留める。
+- マルチプラットフォームに対応出来る様に、共通化出来る部分は共通化し、オクルージョン関係など共通化できない部分は分離して、ターゲットごとに切り替えられる様にすること
+- Webを検索し、各プラットフォームごとに最適な形を調査して設計を行うこと
+- Unity プロジェクトは `MROCKS/` 配下。**URP Blank テンプレート由来**で、旧 MR テンプレート資産（`MRTemplateAssets/`, `Samples/`, XRI, AR Foundation サンプル）は削除済み。存在しないものを前提にしない。
+- インタラクションは **Oculus Interaction SDK**（`Oculus.Interaction.*`）で設計する。**XRI は削除済みなので使えない**。
+- 既存の実装を土台にする: シーンに `EnvironmentDepthManager`（Meta SDK, SoftOcclusion）と `OVRPassthroughLayer` が配置済み、カメラリグは `OVRCameraRig`。作り直さず拡張する前提で設計する。
+- Metaのオクルージョンは、`EnvironmentDepthManager`（Meta SDK 系）を土台とする。
+- 依存パッケージに注意: `com.unity.xr.hands` / `arfoundation` / `compositionlayers` は manifest に無い推移依存。直接バージョン指定しない。`com.unity.test-framework` も推移依存のみ。
+- 必ず含める: 画面・モード遷移、asmdef 分割（共通ロジック / プラットフォーム実装）、ブロックとワールドのデータモデルと保存形式、グリッド座標系（原点再設定時の再配置）、入力抽象（コントローラーとハンド共通のPoke・Ray）。
+- 実設定は推測せず `unity command build get_settings` / `settings.player get` で確認する（Editor 起動が前提。止まっていれば失敗する）。
+- 「オクルージョンはプラットフォーム別、インタラクションは共通」の分離を崩さない。CG の手・骨格メッシュでのオクルージョンは禁止。
+- `wants.md` と矛盾する設計をしない。矛盾・不足は設計書の課題として列挙する。出力は日本語。
