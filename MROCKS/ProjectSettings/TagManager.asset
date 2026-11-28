@@ -21,17 +21,16 @@ TagManager:
   - QDSUITooltip
   - QDSUIBackplate
   - QDSUIToggleSwitch
+  - PassThroughButton
+  - PassThrough
   - Locomotion
   - LocoButton
   - LocoText
-  - PassThroughButton
-  - PassThrough
   - QDSUILineDrawing
   - QDSUITextInputField
   - SamplesInfoPanel
   - QDSUIToggleCheckboxRadio
   - QDSUIToggleThumbnail
-  - Anchor
   layers:
   - Default
   - TransparentFX
@@ -39,8 +38,6 @@ TagManager:
   - 
   - Water
   - UI
-  - Spawner Contact
-  - Placeable Surface
   - 
   - 
   - 
@@ -63,7 +60,9 @@ TagManager:
   - 
   - 
   - 
-  - XR Simulation
+  - 
+  - 
+  - 
   - 
   m_SortingLayers:
   - name: Default

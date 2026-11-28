@@ -67,5 +67,6 @@
         "*.sln": "*.csproj",
         "*.slnx": "*.csproj"
     },
-    "dotnet.defaultSolution": "MROCKS.slnx"
+    "dotnet.defaultSolution": "MROCKS.slnx",
+    "dotnet.enableWorkspaceBasedDevelopment": false
 }
