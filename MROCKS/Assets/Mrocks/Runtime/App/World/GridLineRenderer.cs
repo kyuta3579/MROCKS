@@ -58,6 +58,16 @@ namespace Mrocks.App.World
         /// <summary>現在のグリッド線が従っている座標系。</summary>
         public GridFrame Frame => _frame;
 
+        /// <summary>
+        /// テスト用の失敗注入。<b><c>null</c> 以外なら <see cref="Rebuild"/> がその例外を投げる</b>。
+        /// </summary>
+        /// <remarks>
+        /// <see cref="WorldRenderer"/> がグリッド線の失敗でブロック描画を止めないことを固定するため
+        /// （実機 2026-11-29 の不具合 <c>findings.md</c> §22 の再発防止）。
+        /// <b>実運用では常に <c>null</c></b>。
+        /// </remarks>
+        internal System.Exception RebuildFailureForTest { get; set; }
+
         /// <summary>メッシュを作り直した回数（テスト・診断用）。</summary>
         public int BuildCount { get; private set; }
 
@@ -89,6 +99,9 @@ namespace Mrocks.App.World
         {
             EnsureComponents();
 
+            // テスト用の失敗注入（実運用では null）。WorldRenderer の隔離を検証するために使う。
+            if (RebuildFailureForTest != null) throw RebuildFailureForTest;
+
             _frame = frame;
             transform.position = frame.Origin;
             transform.rotation = Quaternion.Euler(0f, frame.YawDegrees, 0f);
@@ -106,6 +119,17 @@ namespace Mrocks.App.World
         }
 
         /// <summary>
+        /// マテリアルを用意できたか。<b><c>false</c> なら線は描かない</b>（他は止めない）。
+        /// </summary>
+        /// <remarks>
+        /// 実機 2026-11-29: グリッド線のシェーダがビルドに含まれず <c>null</c> になり、
+        /// <c>new Material(null)</c> の例外が <see cref="WorldRenderer.Render"/> を中断させて
+        /// <b>ブロックが 1 個も描かれなかった</b>。グリッドは「目安」なので、
+        /// 描けないなら描かないで先へ進むのが正しい。
+        /// </remarks>
+        public bool HasMaterial => _material != null;
+
+        /// <summary>
         /// 表示を切り替える。<b>メッシュは作り直さない</b>（設計 04 T7）。
         /// </summary>
         /// <remarks>
@@ -118,7 +142,12 @@ namespace Mrocks.App.World
         public void SetVisible(bool visible)
         {
             EnsureComponents();
-            if (_meshRenderer != null) _meshRenderer.enabled = visible;
+
+            // ON にしようとしたがマテリアルを作れない場合は、再試行して駄目なら OFF のまま。
+            // （マテリアルが null のまま enabled=true にするとマゼンタで描かれる）
+            if (visible) EnsureMaterial();
+
+            if (_meshRenderer != null) _meshRenderer.enabled = visible && _material != null;
         }
 
         /// <summary>表示中か（<see cref="Renderer.enabled"/>）。</summary>
@@ -148,6 +177,20 @@ namespace Mrocks.App.World
             return GridMeshBuilder.CreateRibbon(segments, Mrocks.Core.Spec.GridSpec.DisplayLineWidthMeters);
         }
 
+        /// <summary>
+        /// 線のマテリアルを用意する。<b>作れなければ線を描かない</b>（例外は投げない）。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>ここで例外を投げると <see cref="WorldRenderer.Render"/> が中断し、
+        /// ブロックが 1 個も描かれなくなる</b>（実機 2026-11-29）。
+        /// グリッド線は「配置の目安」であって主役ではないので、描けないなら諦める。
+        /// </para>
+        /// <para>
+        /// 失敗を<b>覚えない</b>（<c>_material</c> を <c>null</c> のままにする）ので、
+        /// 次回の <see cref="Rebuild"/> で再試行する。
+        /// </para>
+        /// </remarks>
         private void EnsureMaterial()
         {
             if (_meshRenderer == null) return;
@@ -160,6 +203,14 @@ namespace Mrocks.App.World
                 // 線は「床の上に浮いている目安」なので影を落とさない（見た目が汚れる・負荷）。
                 _meshRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 _meshRenderer.receiveShadows = false;
+            }
+
+            // マテリアルが無い（シェーダがビルドに含まれていない等）なら線は描かない。
+            // Renderer を無効にしておくと「線が無い」ことが状態として読める。
+            if (_material == null)
+            {
+                _meshRenderer.enabled = false;
+                return;
             }
 
             if (_meshRenderer.sharedMaterial != _material) _meshRenderer.sharedMaterial = _material;

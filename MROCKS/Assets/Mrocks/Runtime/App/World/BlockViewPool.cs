@@ -132,11 +132,30 @@ namespace Mrocks.App.World
             => ApplyAppearance(view, BlockAppearanceResolver.Resolve(color, alpha01));
 
         /// <summary>解決済みの見た目を適用する（<see cref="WorldRenderPlanner"/> の結果をそのまま渡せる）。</summary>
+        /// <remarks>
+        /// <b>マテリアルを作れなかったら、その 1 個を描かないだけにする。</b>
+        /// シェーダがビルドに含まれていない（実機 2026-11-29）と
+        /// <see cref="BlockMaterials.Create"/> は <c>null</c> を返す。
+        /// ここで例外を投げると <see cref="WorldRenderer.Render"/> のブロックループごと止まり、
+        /// <b>1 個も描かれない</b>状態になる。したがってレンダラを無効化して先へ進む。
+        /// </remarks>
         public void ApplyAppearance(BlockView view, BlockAppearance appearance)
         {
             if (view == null) return;
 
-            view.SetMaterial(_materials.Get(appearance));
+            Material material = _materials.Get(appearance);
+            Renderer renderer = view.Renderer;
+
+            if (material == null)
+            {
+                if (renderer != null) renderer.enabled = false;
+                return;
+            }
+
+            // 以前に失敗したビューをプールから再利用したときに描画が戻るようにする。
+            if (renderer != null && !renderer.enabled) renderer.enabled = true;
+
+            view.SetMaterial(material);
         }
 
         // ------------------------------------------------------------------
@@ -201,21 +220,38 @@ namespace Mrocks.App.World
         /// <summary>透明度 0% の輪郭。<c>Assets/Mrocks/Resources/MrocksBlockOutline.shader</c>。</summary>
         public const string UnlitShaderName = "MROCKS/BlockOutline";
 
-        /// <summary>グリッド線。<c>Universal Render Pipeline/Unlit</c>（遮蔽なし・設計 04 T7）。</summary>
-        public const string GridShaderName = "Universal Render Pipeline/Unlit";
+        /// <summary>グリッド線。<c>Assets/Mrocks/Resources/MrocksUnlit.shader</c>（遮蔽なし・設計 04 T7）。</summary>
+        /// <remarks>
+        /// <b>URP 標準の Unlit を使わない（実機 2026-11-29）。</b>
+        /// URP 標準の Unlit は <see cref="Shader.Find"/> が<b>実機ビルドで <c>null</c></b> を返す。
+        /// どのマテリアルからも参照されず
+        /// <c>GraphicsSettings.m_AlwaysIncludedShaders</c> にも入っていないため、
+        /// プレイヤービルドから<b>除外される</b>。エディタでは全シェーダを検索できるので
+        /// 再現しない（これが「エディタでは正常・実機だけ描画されない」の真因）。
+        /// 自前シェーダは <c>Resources/</c> 配下なので常にビルドへ含まれる。
+        /// </remarks>
+        public const string GridShaderName = "MROCKS/Unlit";
 
         /// <summary>
         /// プレビューの輪郭（発光）。<c>Assets/Mrocks/Resources/MrocksPreviewGlow.shader</c>（加算合成）。
         /// </summary>
         /// <remarks>
-        /// <b>URP Unlit では実現できない</b>（<c>_EmissionColor</c> が無く、加算合成の切り替えが
+        /// <b>URP 標準の Unlit では実現できない</b>（<c>_EmissionColor</c> が無く、加算合成の切り替えが
         /// <c>shader_feature_local</c> なのでビルドで剥がれ得る）。詳細は
         /// <see cref="CreatePreviewGlow"/> を参照。
         /// </remarks>
         public const string PreviewGlowShaderName = "MROCKS/PreviewGlow";
 
-        /// <summary>シェーダが見つからないときの代替。ピンク（エラー）にしないため。</summary>
-        public const string FallbackShaderName = "Universal Render Pipeline/Unlit";
+        /// <summary>
+        /// シェーダが見つからないときの代替。<c>Assets/Mrocks/Resources/MrocksUnlit.shader</c>。
+        /// </summary>
+        /// <remarks>
+        /// <b>必ずビルドに含まれるシェーダでなければ意味が無い。</b>以前は URP 標準の Unlit を
+        /// 代替にしていたが、これも同じ理由でビルドから除外されるため
+        /// <b>代替も <c>null</c> になる</b>という循環に陥っていた（実機 2026-11-29）。
+        /// <c>Resources/</c> 配下は常にビルドへ含まれる。
+        /// </remarks>
+        public const string FallbackShaderName = "MROCKS/Unlit";
 
         /// <summary>半透明の描画順（<c>UnityEngine.Rendering.RenderQueue.Transparent</c> = 3000）。</summary>
         public const int TransparentRenderQueue = 3000;
@@ -267,9 +303,22 @@ namespace Mrocks.App.World
         public const string UnlitColorProperty = BlockViewPool.UnlitColorProperty;
 
         /// <summary>
-        /// 実行時マテリアルを作る。色はマテリアル自体に設定する
-        /// （プロパティブロックは SRP Batcher で無効になるため使わない）。
+        /// 実行時マテリアルを作る。<b>シェーダが見つからなければ <c>null</c> を返す</b>
+        /// （呼び出し側は描画をスキップする）。
         /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b><c>new Material(null)</c> を絶対に呼ばない（実機 2026-11-29）。</b>
+        /// <see cref="Shader.Find"/> は<b>プレイヤービルドでビルドに含まれないシェーダ</b>に対して
+        /// <c>null</c> を返す（エディタでは全シェーダを検索できるので再現しない）。
+        /// 以前は代替シェーダも同じくビルド外の URP Unlit だったため両方 <c>null</c> になり、
+        /// <see cref="Material"/> のコンストラクタが <see cref="System.ArgumentNullException"/> を投げ、
+        /// <see cref="WorldRenderer.Render"/> のブロック描画ループまで巻き添えで止まっていた。
+        /// </para>
+        /// <para>
+        /// 色はマテリアル自体に設定する（プロパティブロックは SRP Batcher で無効になるため使わない）。
+        /// </para>
+        /// </remarks>
         /// <param name="shaderName">シェーダ名。見つからなければ <see cref="FallbackShaderName"/>。</param>
         /// <param name="colorProperty">色プロパティ名。</param>
         /// <param name="color">設定する色。</param>
@@ -286,13 +335,8 @@ namespace Mrocks.App.World
             string label,
             bool transparent = false)
         {
-            Shader shader = Shader.Find(shaderName);
-            if (shader == null)
-            {
-                Debug.LogWarning($"[MROCKS] シェーダ '{shaderName}' が見つかりません。'{FallbackShaderName}' で代用します。");
-                shader = Shader.Find(FallbackShaderName);
-                transparent = transparent && shader != null;
-            }
+            Shader shader = ResolveShader(shaderName);
+            if (shader == null) return null;
 
             var material = new Material(shader)
             {
@@ -305,7 +349,7 @@ namespace Mrocks.App.World
 
             if (transparent)
             {
-                // URP Unlit へのフォールバック時だけ意味を持つ（自前シェーダには無いプロパティ）。
+                // URP シェーダ向けのキーワード。自前シェーダには無いプロパティなので影響しない。
                 if (material.HasProperty("_Surface")) material.SetFloat("_Surface", 1f);
                 if (material.HasProperty("_Blend")) material.SetFloat("_Blend", 0f);
                 material.SetOverrideTag("RenderType", "Transparent");
@@ -317,7 +361,107 @@ namespace Mrocks.App.World
         }
 
         /// <summary>
+        /// シェーダ解決の差し替え口。<b>テスト専用</b>（実運用では常に <c>null</c>）。
+        /// </summary>
+        /// <remarks>
+        /// <b>なぜ要るか。</b>「シェーダが 1 つも見つからない」状況は、ビルドからの除外
+        /// （実機 2026-11-29）でしか起こらない。エディタでは <c>Resources/</c> のシェーダが
+        /// 必ず見つかるため、<c>null</c> を返す経路をテストから再現できない。
+        /// ここだけ差し替えて「例外を投げず <c>null</c> を返す」ことを固定する。
+        /// </remarks>
+        internal static System.Func<string, Shader> ShaderResolverForTest { get; set; }
+
+        /// <summary>
+        /// 名前からシェーダを解決する。<b>見つからなければ <c>null</c></b>（例外は投げない）。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// 指定名 → <see cref="FallbackShaderName"/> の順に探す。
+        /// どちらも無ければ <see cref="Debug.LogError"/> を<b>1 回だけ</b>出して <c>null</c> を返す。
+        /// </para>
+        /// <para>
+        /// <b>1 回だけにした理由:</b>この経路はブロック 1 個ごと・色ごとに通るので、
+        /// 毎回出すとログが埋まって他の情報（<c>[MROCKS][DIAG]</c>）が読めなくなる。
+        /// 同一名の再報告は抑制し、別名なら報告する。
+        /// </para>
+        /// </remarks>
+        public static Shader ResolveShader(string shaderName)
+        {
+            Shader shader = FindShader(shaderName);
+            if (shader != null) return shader;
+
+            if (!string.Equals(shaderName, FallbackShaderName, System.StringComparison.Ordinal))
+            {
+                Shader fallback = FindShader(FallbackShaderName);
+                if (fallback != null)
+                {
+                    ReportMissingShader(shaderName, resolved: true);
+                    return fallback;
+                }
+            }
+
+            ReportMissingShader(shaderName, resolved: false);
+            return null;
+        }
+
+        /// <summary>1 段の解決（差し替え口を経由する）。</summary>
+        private static Shader FindShader(string shaderName)
+        {
+            if (string.IsNullOrEmpty(shaderName)) return null;
+
+            System.Func<string, Shader> resolver = ShaderResolverForTest;
+            return resolver != null ? resolver(shaderName) : Shader.Find(shaderName);
+        }
+
+        /// <summary>
+        /// シェーダが見つからなかったことを 1 回だけ記録する。
+        /// </summary>
+        /// <remarks>
+        /// <see cref="Debug.LogError"/> を使うのは、これが<b>実機でブロックが描かれない</b>に
+        /// 直結する不具合だから（警告だと見落とす）。
+        /// </remarks>
+        private static void ReportMissingShader(string shaderName, bool resolved)
+        {
+            if (_reportedMissingShaders.Contains(shaderName)) return;
+
+            _reportedMissingShaders.Add(shaderName);
+
+            if (resolved)
+            {
+                Debug.LogError(
+                    $"[MROCKS] シェーダ '{shaderName}' が見つかりません。" +
+                    $"'{FallbackShaderName}' で代用します。" +
+                    "（ビルドに含まれていない可能性があります）");
+                return;
+            }
+
+            Debug.LogError(
+                $"[MROCKS] シェーダ '{shaderName}' も代替 '{FallbackShaderName}' も見つかりません。" +
+                "マテリアルを作れないため、この見た目は描画しません" +
+                "（アプリは停止しません）。Resources/ 配下のシェーダがビルドに含まれているか確認してください。");
+        }
+
+        /// <summary>報告済みのシェーダ名（同じエラーを繰り返さない）。</summary>
+        private static readonly System.Collections.Generic.HashSet<string> _reportedMissingShaders
+            = new System.Collections.Generic.HashSet<string>();
+
+        /// <summary>
+        /// 「シェーダが見つからない」を報告した<b>種類数</b>（テスト・診断用）。
+        /// </summary>
+        /// <remarks>
+        /// ブロック 1 個ごとに通る経路なので、<b>同じ失敗を繰り返し出さない</b>ことを
+        /// ログ本文ではなくこの数で固定できるようにしてある。
+        /// </remarks>
+        internal static int MissingShaderReportCount => _reportedMissingShaders.Count;
+
+        /// <summary>
+        /// 報告済みの記録を消す（テスト用）。実運用では呼ばない。
+        /// </summary>
+        internal static void ResetMissingShaderReports() => _reportedMissingShaders.Clear();
+
+        /// <summary>
         /// <b>加算合成</b>のプレビュー用マテリアルを作る（輪郭を「発光して見える」ようにする）。
+        /// <b>シェーダが見つからなければ <c>null</c></b>（例外は投げない）。
         /// </summary>
         /// <param name="color">マテリアルの色。</param>
         /// <remarks>
@@ -345,12 +489,11 @@ namespace Mrocks.App.World
         /// </remarks>
         public static Material CreatePreviewGlow(Color color)
         {
-            Shader shader = Shader.Find(PreviewGlowShaderName);
+            Shader shader = FindShader(PreviewGlowShaderName);
+
             if (shader == null)
             {
-                Debug.LogWarning(
-                    $"[MROCKS] シェーダ '{PreviewGlowShaderName}' が見つかりません。" +
-                    $"プレビューの輪郭は '{FallbackShaderName}' で代用します（発光しない）。");
+                ReportMissingShader(PreviewGlowShaderName, resolved: true);
 
                 // 代用時は「明るくした色の Unlit」。加算にはできないので光っては見えない。
                 return Create(

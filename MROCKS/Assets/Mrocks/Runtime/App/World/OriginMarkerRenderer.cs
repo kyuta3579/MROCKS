@@ -57,9 +57,18 @@ namespace Mrocks.App.World
             }
         }
 
+        /// <summary>
+        /// テスト用の失敗注入。<b><c>null</c> 以外なら <see cref="Rebuild"/> がその例外を投げる</b>。
+        /// 実運用では常に <c>null</c>（<see cref="WorldRenderer"/> の隔離の検証専用）。
+        /// </summary>
+        internal System.Exception RebuildFailureForTest { get; set; }
+
         /// <summary>原点に置く。y は床（<see cref="GridFrame.Origin"/> の y = 0）に合わせる。</summary>
         public void Rebuild(GridFrame frame)
         {
+            // テスト用の失敗注入（実運用では null）。
+            if (RebuildFailureForTest != null) throw RebuildFailureForTest;
+
             Ensure();
 
             transform.position = frame.Origin;
@@ -95,10 +104,21 @@ namespace Mrocks.App.World
             {
                 _material = BlockMaterials.Create(
                     BlockMaterials.GridShaderName, ColorProperty, MarkerColor, "OriginMarker");
+
                 _meshRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 _meshRenderer.receiveShadows = false;
-                _meshRenderer.sharedMaterial = _material;
             }
+
+            // マテリアルを作れなければ十字は描かない（例外にしない・他を止めない）。
+            // 実機 2026-11-29: ここで null を sharedMaterial に入れると
+            // 以降の描画経路が壊れるため、Renderer ごと無効にして諦める。
+            if (_material == null)
+            {
+                _meshRenderer.enabled = false;
+                return;
+            }
+
+            _meshRenderer.sharedMaterial = _material;
         }
     }
 }

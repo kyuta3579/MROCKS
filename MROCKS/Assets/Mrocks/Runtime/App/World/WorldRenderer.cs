@@ -100,6 +100,19 @@ namespace Mrocks.App.World
 
         /// <summary>設計 02 §6 の手順でワールドを組み立て直す。</summary>
         /// <param name="world">描画するワールド。null なら全部消す。</param>
+        /// <remarks>
+        /// <para>
+        /// <b>ブロックを先に描き、グリッド線・原点マーカーは後で・例外を隔離して描く。</b>
+        /// 実機 2026-11-29: グリッド線のマテリアル生成が例外を投げ、
+        /// この <see cref="Render"/> がブロックのループに到達せず <b>1 個も描かれなかった</b>
+        /// （<c>findings.md</c> §22）。グリッドは「配置の目安」であって主役ではないので、
+        /// 失敗してもブロックだけは必ず描く。
+        /// </para>
+        /// <para>
+        /// 設計 02 §6 の番号（1〜5）は保ったまま、<b>4 → 2/3 → 5 の順に実行する</b>。
+        /// 番号と実行順が違うのは意図的（ブロックが最優先であることを構造で示す）。
+        /// </para>
+        /// </remarks>
         public void Render(WorldData world)
         {
             EnsureReferences();
@@ -116,12 +129,7 @@ namespace Mrocks.App.World
                 return;
             }
 
-            // 手順 2/3: Frame を採用し、グリッド線と原点マーカーを合わせる。
-            GridFrame frame = world.Frame;
-            if (_gridLines != null) _gridLines.Rebuild(frame);
-            if (_originMarker != null) _originMarker.Rebuild(frame);
-
-            // 手順 4: ブロックを配置する（不正はスキップして続行）。
+            // 手順 4（先に実行）: ブロックを配置する（不正はスキップして続行）。
             WorldRenderPlanner.Plan plan = WorldRenderPlanner.Build(world);
 
             for (int i = 0; i < plan.Items.Count; i++)
@@ -151,6 +159,49 @@ namespace Mrocks.App.World
 
             // 実機で「描画されない」を確定するための診断（シーンに診断役が居なければ何もしない）。
             Mrocks.App.Diagnostics.BlockRenderDiagnostics.ReportRender(this, world);
+
+            // 手順 2/3/5: Frame を採用し、グリッド線と原点マーカーを合わせる。
+            // ★ここで何が起きてもブロックの描画結果は変えない（例外を外へ出さない）。
+            ApplyFrameDecorations(world.Frame);
+        }
+
+        /// <summary>
+        /// グリッド線・原点マーカーを Frame に合わせる。<b>失敗しても例外を外へ出さない</b>。
+        /// </summary>
+        /// <remarks>
+        /// <see cref="GridLineRenderer.Rebuild"/> と <see cref="OriginMarkerRenderer.Rebuild"/> は
+        /// マテリアルを作れない場合に例外を投げない設計に変えてあるが、
+        /// <b>将来どちらかが投げてもブロック描画を巻き添えにしない</b>ための二重の防御。
+        /// </remarks>
+        private void ApplyFrameDecorations(GridFrame frame)
+        {
+            if (_gridLines != null)
+            {
+                try
+                {
+                    _gridLines.Rebuild(frame);
+                }
+                catch (System.Exception e)
+                {
+                    Debug.LogError(
+                        $"[MROCKS] {nameof(WorldRenderer)} : グリッド線の再生成に失敗しました。" +
+                        " ブロックの描画は継続します。\n" + e);
+                }
+            }
+
+            if (_originMarker != null)
+            {
+                try
+                {
+                    _originMarker.Rebuild(frame);
+                }
+                catch (System.Exception e)
+                {
+                    Debug.LogError(
+                        $"[MROCKS] {nameof(WorldRenderer)} : 原点マーカーの再生成に失敗しました。" +
+                        " ブロックの描画は継続します。\n" + e);
+                }
+            }
         }
 
         /// <summary>
@@ -182,13 +233,25 @@ namespace Mrocks.App.World
         public void RefreshFrame(GridFrame frame)
         {
             EnsureReferences();
-            if (_gridLines != null) _gridLines.Rebuild(frame);
-            if (_originMarker != null) _originMarker.Rebuild(frame);
+            ApplyFrameDecorations(frame);
         }
 
         // ------------------------------------------------------------------
         // 内部
         // ------------------------------------------------------------------
+
+        /// <summary>
+        /// 参照を直接差し込む（<b>テスト専用</b>）。<see cref="Awake"/> のシーン探索に依存させない。
+        /// </summary>
+        internal void InjectReferencesForTest(
+            GridLineRenderer gridLines,
+            OriginMarkerRenderer originMarker,
+            Transform blocksRoot)
+        {
+            _gridLines = gridLines;
+            _originMarker = originMarker;
+            _blocksRoot = blocksRoot;
+        }
 
         private void EnsureReferences()
         {

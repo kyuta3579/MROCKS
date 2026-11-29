@@ -61,11 +61,19 @@ namespace Mrocks.App.World
 
         /// <summary>
         /// 見た目に対応するマテリアルを返す。初回だけ生成する。
+        /// <b>生成できなければ <c>null</c></b>（例外は投げない）。
         /// </summary>
         /// <param name="appearance">色・透明度・種別。</param>
         /// <remarks>
+        /// <para>
         /// 透明度は <see cref="BlockAppearance.AlphaPercent"/> を使う。輪郭系は 0 なので
         /// 「色 × 1 段階」で済む。
+        /// </para>
+        /// <para>
+        /// <b><c>null</c> をキャッシュしない。</b>シェーダが後から解決できるようになった場合
+        /// （アセットの再インポート等）に再試行できるようにするため、失敗したキーは記録しない。
+        /// 呼び出し側（<see cref="BlockViewPool.ApplyAppearance"/>）は <c>null</c> なら描画をスキップする。
+        /// </para>
         /// </remarks>
         public Material Get(BlockAppearance appearance)
         {
@@ -73,6 +81,8 @@ namespace Mrocks.App.World
             if (_materials.TryGetValue(key, out Material cached) && cached != null) return cached;
 
             Material created = BlockMaterials.CreateFor(appearance);
+            if (created == null) return null;
+
             _materials[key] = created;
             return created;
         }
