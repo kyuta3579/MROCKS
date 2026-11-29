@@ -1,5 +1,9 @@
 # 01 — アーキテクチャ（asmdef / 状態機械 / シーン / 既存バグ / プラットフォーム分離）
 
+> **本書の状態:** Phase 8（設計書同期）で実装に合わせて更新済み。設計時の想定と実装が違う箇所は
+> **「設計時の想定 → 実装した内容 → 理由」** の 3 点セットで `> **逸脱:**` として明記する。
+> 実装の実体は `MROCKS/Assets/Mrocks/` 配下。特に断りのないファイルパスはこのルートからの相対。
+
 ---
 
 ## 1. 全体方針
@@ -30,16 +34,27 @@
 **鉄則: `MROCKS.App` は `MROCKS.Platform.Quest` を参照しない。**
 プラットフォーム実装はシーン上のコンポーネント（インストーラ）として差し込む。これにより visionOS 版を追加するとき `MROCKS.App` と `MROCKS.Core` は無変更で済む。
 
+#### 1.1.1 `IWorldClock` を `Core/Storage/` に置いた理由（設計からの逸脱）
+
+| 項目 | 内容 |
+|---|---|
+| **設計時の想定** | `IWorldClock` は `Platform.Abstractions/IWorldClock.cs`（A2）に置く（§2.1 A2、`04` T3-6） |
+| **実装** | `Assets/Mrocks/Runtime/Core/Storage/IWorldClock.cs`。**名前空間は `Mrocks.Platform` のまま**。実装 `SystemWorldClock` も同ファイル |
+| **理由** | `WorldRepository`（`Mrocks.Core`）が保存時刻の刻印に `IWorldClock` を使う。Abstractions に置くと **`Core → Platform.Abstractions` という逆依存**が発生し、上の図（1 方向のみ）が壊れる |
+| **利用側への影響** | なし。全アセンブリが `MROCKS.Core` を参照するので、`using Mrocks.Platform;` は設計どおりで通る。`MROCKS.Platform.Abstractions` を参照しないテストからも見える |
+
+> **逸脱の判断:** 名前空間よりアセンブリ依存の向きを優先した。型の「所属する層」は名前空間ではなく asmdef で決まる、という本設計の原則（§1.2）に沿っている。
+
 ### 1.2 参照してよいパッケージ（実測名）
 
 | パッケージ | asmdef 名（実測） | 使用側 |
 |---|---|---|
-| Oculus Interaction SDK | `Oculus.Interaction` | `MROCKS.App` |
-| Oculus Interaction SDK (OVR 連携) | `Oculus.Interaction.OVR` | `MROCKS.Platform.Quest` のみ |
-| Meta XR Core SDK | `Oculus.VR` | `MROCKS.Platform.Quest` のみ |
-| Meta XR Environment Depth | `Meta.XR.EnvironmentDepth` | `MROCKS.Platform.Quest` のみ |
-| uGUI | `UnityEngine.UI` | `MROCKS.App` |
-| TextMeshPro | `Unity.TextMeshPro` | `MROCKS.App` |
+| Oculus Interaction SDK | `Oculus.Interaction` | `MROCKS.App` / `MROCKS.Tests.*` |
+| Oculus Interaction SDK (OVR 連携) | `Oculus.Interaction.OVR` | `MROCKS.Platform.Quest` / `MROCKS.Tests.PlayMode` |
+| Meta XR Core SDK | `Oculus.VR` | `MROCKS.Platform.Quest` / `MROCKS.Tests.PlayMode` |
+| Meta XR Environment Depth | `Meta.XR.EnvironmentDepth` | `MROCKS.Platform.Quest` / `MROCKS.Tests.PlayMode` |
+| uGUI | `UnityEngine.UI` | `MROCKS.App` / `MROCKS.Tests.PlayMode` |
+| TextMeshPro | `Unity.TextMeshPro` | `MROCKS.App`（**参照は残っているが実装では未使用**。§3.5 の理由参照） |
 | Unity Test Framework | `UnityEngine.TestRunner` / `UnityEditor.TestRunner` | テスト asmdef のみ |
 
 **参照禁止:** `Unity.XR.Interaction.Toolkit`（削除済み・存在しない）、`Unity.XR.Hands`（推移依存なので直接参照しない）、`Unity.XR.ARFoundation` / `UnityEngine.XR.ARSubsystems`（推移依存なので直接参照しない）、`Unity.XR.CompositionLayers`（同上）。
@@ -55,12 +70,16 @@
 | # | asmdef 名 | 配置パス | 参照先 | プラットフォーム | 備考 |
 |---|---|---|---|---|---|
 | A1 | `MROCKS.Core` | `Assets/Mrocks/Runtime/Core/MROCKS.Core.asmdef` | （なし） | すべて | `noEngineReferences: false`。UnityEngine の math は使う |
-| A2 | `MROCKS.Platform.Abstractions` | `Assets/Mrocks/Runtime/Platform.Abstractions/MROCKS.Platform.Abstractions.asmdef` | `MROCKS.Core` | すべて | interface と DTO のみ。実装クラスを置かない |
+| A2 | `MROCKS.Platform.Abstractions` | `Assets/Mrocks/Runtime/Platform.Abstractions/MROCKS.Platform.Abstractions.asmdef` | `MROCKS.Core` | すべて | interface と enum のみ。実装クラスを置かない。**`IWorldClock` は Core 側**（§1.1.1） |
 | A3 | `MROCKS.Platform.Quest` | `Assets/Mrocks/Runtime/Platform.Quest/MROCKS.Platform.Quest.asmdef` | `MROCKS.Core`, `MROCKS.Platform.Abstractions`, `Oculus.VR`, `Oculus.Interaction.OVR`, `Meta.XR.EnvironmentDepth` | `Android`, `Editor` | `includePlatforms` で絞る。visionOS ビルドでは自動的に除外される |
 | A4 | `MROCKS.App` | `Assets/Mrocks/Runtime/App/MROCKS.App.asmdef` | `MROCKS.Core`, `MROCKS.Platform.Abstractions`, `Oculus.Interaction`, `UnityEngine.UI`, `Unity.TextMeshPro` | すべて | **Quest 実装を知らない** |
-| A5 | `MROCKS.Editor` | `Assets/Mrocks/Editor/MROCKS.Editor.asmdef` | `MROCKS.Core`, `MROCKS.App`, `MROCKS.Platform.Quest` | `Editor` | 検証メニュー、シーン診断 |
-| A6 | `MROCKS.Tests.EditMode` | `Assets/Mrocks/Tests/EditMode/MROCKS.Tests.EditMode.asmdef` | `MROCKS.Core`, `MROCKS.Platform.Abstractions`, `MROCKS.Platform.Quest`, `UnityEngine.TestRunner`, `UnityEditor.TestRunner` | `Editor` | `nunit.framework.dll` を precompiledReferences に |
-| A7 | `MROCKS.Tests.PlayMode` | `Assets/Mrocks/Tests/PlayMode/MROCKS.Tests.PlayMode.asmdef` | `MROCKS.Core`, `MROCKS.App`, `UnityEngine.TestRunner`, `UnityEditor.TestRunner` | `Editor`, `Android`（任意） | 同上 |
+| A5 | `MROCKS.Editor` | `Assets/Mrocks/Editor/MROCKS.Editor.asmdef` | `MROCKS.Core`, `MROCKS.App`, `MROCKS.Platform.Quest` | `Editor` | asmdef のみ存在（C# はまだ無い。§2.4） |
+| A6 | `MROCKS.Tests.EditMode` | `Assets/Mrocks/Tests/EditMode/MROCKS.Tests.EditMode.asmdef` | `MROCKS.Core`, `MROCKS.Platform.Abstractions`, `MROCKS.Platform.Quest`, `MROCKS.App`, `Oculus.Interaction`, `UnityEngine.TestRunner`, `UnityEditor.TestRunner` | `Editor` | `nunit.framework.dll` を precompiledReferences に |
+| A7 | `MROCKS.Tests.PlayMode` | `Assets/Mrocks/Tests/PlayMode/MROCKS.Tests.PlayMode.asmdef` | `MROCKS.Core`, `MROCKS.App`, `MROCKS.Platform.Abstractions`, `MROCKS.Platform.Quest`, `Oculus.Interaction`, `Oculus.Interaction.OVR`, `Oculus.VR`, `Meta.XR.EnvironmentDepth`, `UnityEngine.UI`, `UnityEngine.TestRunner` | **制限なし**（`includePlatforms: []`） | 同上 |
+
+> **逸脱（A6 / A7 の参照）:** 設計時の A6 は `MROCKS.App` を参照していなかったが、実装では UI / Applier / PlacementGate を EditMode で検証するため **`MROCKS.App` と `Oculus.Interaction` を追加**した。A7 も設計時の「`Android`, `Editor`（任意）」ではなく **`includePlatforms: []`（全プラットフォーム）** にした（PlayMode テストは Editor でしか走らせていないが、asmdef で絞ると `UNITY_INCLUDE_TESTS` との組み合わせで CI 側の取り回しが悪くなるため）。
+
+> **A2 の実体（実装後）:** `IOcclusionProvider.cs` / `IAppLifecycleSource.cs` / `IPlatformInfo.cs` / `OcclusionMode.cs` の **4 ファイルのみ**。設計時は「interface のみ」だったが、`OcclusionMode`（enum）を含む。`IWorldClock` は §1.1.1 の理由で Core に移った。
 
 `MROCKS.Platform.Quest` を `Android` + `Editor` に限定する理由: `Meta.XR.EnvironmentDepth` の `DepthProviderOpenXR` は `#if OPEN_XR_META_2_1_OR_NEWER && (UNITY_ANDROID || UNITY_EDITOR)`（`Library/PackageCache/com.meta.xr.sdk.core@*/Scripts/EnvironmentDepth/DepthProviderOpenXR.cs` L22）でしかコンパイルされない。iOS/visionOS にこの asmdef を載せても意味がなく、載せると `EnvironmentDepthManager` の挙動が「常に NotSupported」になるだけなので、明示的に除外して **「ビルド時に切り分けられる形」**（`wants.md` の要求）を asmdef レベルで満たす。
 
@@ -164,6 +183,8 @@
     "MROCKS.Core",
     "MROCKS.Platform.Abstractions",
     "MROCKS.Platform.Quest",
+    "MROCKS.App",
+    "Oculus.Interaction",
     "UnityEngine.TestRunner",
     "UnityEditor.TestRunner"
   ],
@@ -179,40 +200,77 @@
 }
 ```
 
-### 2.3 ディレクトリ構成（`Assets/Mrocks/` 配下）
+### 2.2.1 `csc.rsp`（設計書に無かった追加ファイル）
+
+`Assets/Mrocks/Runtime/App/csc.rsp` は **1 行だけ**:
+
+```
+-warnaserror:CS8509
+```
+
+**意図:** `ConfirmReason` / `ConfirmDecisionKind` に対する switch **式**（既定ラベル無し）が全値を扱っていない場合に
+CS8509（警告）を**エラーへ昇格**させる。「確認ダイアログの理由を増やしたのに分岐を書き忘れる」＝
+レビュー B-1（`ResetOrigin` の「実行」が黙って保存に落ち、ダイアログが固まる）の障害機序を**コンパイルで止める**。
+
+| 試した手段 | 実測結果 |
+|---|---|
+| `default:` を外した switch **文** | CS0161（全パス return 無し）でビルド不能。**enum 追加の検出にはならない** |
+| `#pragma warning error CS8509` | **CS1634: Expected 'disable' or 'restore'**。`#pragma warning` に `error` は書けない |
+| switch 式 + asmdef ローカル `csc.rsp` の `-warnaserror:CS8509` | **採用。enum 追加で CS8509 ×5 のビルド失敗を実測**（`findings.md` §16 実測メモ） |
+
+**落とし穴（実測）:**
+- `csc.rsp` に**コメントを書けない**。行頭 `//` も `#` も「オプション」として解釈され **CS2007: Unrecognized option** になる。理由は `.cs` の XML doc に書く。
+- `csc.rsp` は **asmdef と同じフォルダに置くとその asmdef にだけ**効く。`MROCKS.App` の `csc.rsp` は `MROCKS.Core` に影響しない。
+- 同じ仕組みを使う別アセンブリを足すときは、そこにも `csc.rsp` が必要。
+
+### 2.2.2 ディレクトリ構成（設計からの逸脱の要約）
+
+> **逸脱（旧 §2.3）:** 設計時は `App/State/`・`Screens/`・`PlatformServices.cs`・`Assets/Mrocks/UI/`（プレハブ）を前提にしていたが、
+> 実装では `App/State/` も `PlatformServices` も `Screens/` も `UI/`（プレハブ置き場）も存在しない。
+> 状態機械の駆動は `AppRoot` が直接行い、UI はコードで構築する（`03` §3.2.1）。
+> 実体は次の §2.3 のとおり。
+
+### 2.3 ディレクトリ構成（`Assets/Mrocks/` 配下・実測）
 
 ```
 Assets/Mrocks/
 ├── Runtime/
 │   ├── Core/                          [A1 MROCKS.Core]
+│   │   ├── AssemblyInfo.cs            InternalsVisibleTo("MROCKS.Tests.EditMode")
 │   │   ├── Spec/
-│   │   │   ├── BlockSpec.cs           辺6段階・9色・透明度の唯一の正典
-│   │   │   └── GridSpec.cs            CellSize=0.5f, 表示範囲
+│   │   │   ├── BlockSpec.cs           辺6段階・9色・透明度・MaxBlocksPerWorld の正典
+│   │   │   ├── GridSpec.cs            CellSize / 表示範囲 / SnapEpsilonCells
+│   │   │   └── PaletteSpec.cs         9色の sRGB hex と日本語表示名
 │   │   ├── Model/
-│   │   │   ├── BlockData.cs
+│   │   │   ├── BlockData.cs            Clone() / HasSameBounds() / IsValid()
 │   │   │   ├── WorldData.cs
-│   │   │   ├── BlockEdgeMeters.cs   辺 6 段階の enum
-│   │   │   ├── BlockColorId.cs      9 色の enum
-│   │   │   └── Int3.cs              セル座標 / セル数
+│   │   │   ├── BlockEdgeMeters.cs     辺 6 段階の enum
+│   │   │   ├── BlockColorId.cs        9 色の enum
+│   │   │   └── Int3.cs                セル座標 / セル数
 │   │   ├── Grid/
-│   │   │   ├── GridFrame.cs           原点 + セル変換
-│   │   │   └── GridSnapper.cs         スナップ計算（純関数）
+│   │   │   ├── GridFrame.cs           原点 + セル変換 + ScaleFor
+│   │   │   ├── GridSnapper.cs         スナップ計算（純関数）
+│   │   │   └── GridRebase.cs          原点再設定の再量子化 + RebaseWorld
 │   │   ├── Session/
-│   │   │   ├── WorldSession.cs        編集中ワールド + IsDirty
-│   │   │   └── AppStateMachine.cs     状態機械
+│   │   │   ├── WorldSession.cs        BeginNew / BeginLoaded / **BeginRestored** / IsDirty
+│   │   │   └── AppStateMachine.cs     状態機械（純ロジック）
 │   │   ├── Storage/
-│   │   │   ├── WorldRepository.cs     JSON 保存/読込/列挙
+│   │   │   ├── WorldRepository.cs     JSON 保存/読込/列挙/削除/オートセーブ
 │   │   │   ├── WorldFileModel.cs      JSON DTO（スキーマ正典）
-│   │   │   └── WorldMigration.cs      バージョン移行
-│   │   └── Contracts/                 ← 入力の抽象（※A4 からも見える）
-│   │       └── IBlockRaySource.cs
+│   │   │   ├── WorldFileMapper.cs     WorldData ↔ DTO、構造検証、mm 変換
+│   │   │   ├── WorldMigration.cs      バージョン移行（v1 のみ）
+│   │   │   ├── WorldSummary.cs        一覧の 1 行
+│   │   │   ├── LoadResult.cs          読込結果 + LoadStatus
+│   │   │   └── IWorldClock.cs         ★設計では Abstractions。§1.1.1
+│   │   └── Contracts/
+│   │       └── IBlockRaySource.cs     入力の抽象（※A4 からも見える）
 │   ├── Platform.Abstractions/         [A2]
 │   │   ├── IOcclusionProvider.cs
-│   │   ├── OcclusionMode.cs
+│   │   ├── OcclusionMode.cs           Off / Soft / Hard
 │   │   ├── IAppLifecycleSource.cs     フォーカス / 中断 / HMD 脱着
-│   │   ├── IPlatformInfo.cs
-│   │   └── IWorldClock.cs             テスト用の時刻抽象（保存タイムスタンプ）
+│   │   └── IPlatformInfo.cs
 │   ├── Platform.Quest/                [A3]
+│   │   ├── AssemblyInfo.cs
 │   │   ├── Occlusion/
 │   │   │   └── EnvironmentDepthOcclusionProvider.cs
 │   │   ├── Lifecycle/
@@ -221,41 +279,68 @@ Assets/Mrocks/
 │   │   │   └── QuestRigAutoWiring.cs  _ovrCameraRig null の実行時ガード
 │   │   └── QuestPlatformInfo.cs
 │   └── App/                           [A4]
+│       ├── AssemblyInfo.cs
+│       ├── csc.rsp                    ★ -warnaserror:CS8509（§2.2.1）
 │       ├── Bootstrap/
-│       │   ├── AppRoot.cs             DIコンテナではなく素のフィールド注入
-│       │   └── PlatformServices.cs    interface を受けて保持
-│       ├── State/
-│       │   ├── StateMachineRunner.cs
-│       │   └── Screens/               MainMenuScreen / WorldEditScreen ...
+│       │   └── AppRoot.cs             ★アプリの唯一のエントリポイント（§3.6）
 │       ├── Interaction/
 │       │   ├── IsdkBlockRaySource.cs
-│       │   ├── BlockRayRouter.cs
+│       │   ├── TriggerLatch.cs
+│       │   ├── BlockRaySelector.cs    ★選択規則（純ロジック）
+│       │   ├── BlockRayRouter.cs      薄いラッパー
+│       │   ├── BlockPlacementPlanner.cs ★配置/削除の判定（純ロジック）
 │       │   ├── BlockPlacementController.cs
 │       │   └── BlockPreviewVisual.cs
 │       ├── World/
-│       │   ├── BlockViewPool.cs
+│       │   ├── BlockView.cs
+│       │   ├── BlockViewPool.cs       + BlockMaterials
+│       │   ├── BlockAppearanceResolver.cs
+│       │   ├── WorldRenderPlanner.cs  描画手順（純ロジック）
 │       │   ├── WorldRenderer.cs
-│       │   └── GridLineRenderer.cs
+│       │   ├── GridLineSpec.cs        98 本の線分定義
+│       │   ├── GridMeshBuilder.cs
+│       │   ├── GridLineRenderer.cs
+│       │   ├── OriginMarkerRenderer.cs
+│       │   └── MrocksLayers.cs        MrocksBlock / MrocksPreview
 │       ├── UI/
+│       │   ├── PanelView.cs           全パネル共通の土台（抽象）
+│       │   ├── UiFactory.cs           uGUI 要素のコード生成
+│       │   ├── UiFont.cs              OS フォントの動的生成
+│       │   ├── PanelPlacement.cs
+│       │   ├── UIFollow.cs
 │       │   ├── StartupPanelView.cs
 │       │   ├── BlockPalettePanelView.cs
 │       │   ├── ToolPanelView.cs
 │       │   ├── ConfirmDialogView.cs
 │       │   ├── StatusBannerView.cs
-│       │   └── PanelPlacement.cs
+│       │   ├── ConfirmResponse.cs     ★理由×ボタン → 操作の対応表（§3.7）
+│       │   └── ConfirmDecisionApplier.cs ★状態機械操作の唯一の経路（§3.7）
 │       └── Lifecycle/
 │           ├── UnsavedChangesWatcher.cs
-│           └── InputFocusGate.cs      フォーカス連動の入力停止
-├── Editor/                            [A5]
+│           ├── AutosaveThrottle.cs    スロットル判定（純ロジック）
+│           ├── AutosaveCleanup.cs     ★破棄時のオートセーブ削除（§3.7）
+│           ├── PlacementGate.cs       ★モーダル中の配置防止（純ロジック）
+│           └── InputFocusGate.cs
+├── Editor/
+│   └── MROCKS.Editor.asmdef           [A5] C# はまだ無い
 ├── Tests/
-│   ├── EditMode/                      [A6]
-│   └── PlayMode/                      [A7]
-├── UI/                                プレハブ（MrocksPanel.prefab 等）
-├── Materials/
+│   ├── EditMode/                      [A6] 339 テスト / 25 クラス + Fakes 4 本
+│   └── PlayMode/                      [A7] 21 テスト / 4 クラス
+├── Materials/                         BlockLit.mat / BlockOutline.mat / GridLine.mat
 └── Prefabs/
+    └── BlockCube.prefab               1m Cube（レイヤ 8 = MrocksBlock）
 ```
 
+> **逸脱（`Assets/Mrocks/UI/`）:** 設計時は `UI/`（プレハブ置き場）を作る前提だったが、パネルの中身は
+> `BlockSpec` と実行時データから生成する必要があるため、**プレハブを置かずコードで構築**する（`03` §3.2）。
+> 土台だけは既存の `EmptyUIBackplateWithCanvas.prefab`（`Assets/InteractionSDK/`）をシーンにインスタンス化して使う。
+
 > `IBlockRaySource` を `Core/Contracts` に置く理由: `MROCKS.App` の中で「レイの供給元」を差し替え可能にするため。Unity 固有型（`Ray`）を使うので厳密には「純ロジック」ではないが、`UnityEngine` の math と `Ray` は Core の参照範囲内に収まる。ISDK 型は **App 側の実装クラスに閉じ込める**（Core が `Oculus.Interaction` を参照しない）。
+
+### 2.4 `MROCKS.Editor` の現状
+
+**asmdef のみ存在し、C# ファイルは 0 本。** 設計時の「検証メニュー・シーン診断」は未実装。
+シーン整合性の検証は EditMode の `SceneSmokeTests` / PlayMode のスモークテストが担っている（`04` §3）。
 
 ---
 
@@ -293,7 +378,7 @@ Assets/Mrocks/
 | `WorldEditing` | `QuitPressed` | `IsDirty == false` | `Quitting` | `Application.Quit()` |
 | `WorldEditing` | `QuitPressed` | `IsDirty == true` | `Confirming(Quit)` | — |
 | `Confirming(*Stack*)` | `SaveAndContinue` | — | `Saving` → 元の遷移先 | 保存成功後、要求されていた遷移を実行 |
-| `Confirming(*Stack*)` | `DiscardAndContinue` | — | 元の遷移先 | `IsDirty = false`、変更破棄 |
+| `Confirming(*Stack*)` | `DiscardAndContinue` | — | 元の遷移先 | `IsDirty = false`、変更破棄、**そのワールドのオートセーブも削除**（§3.7） |
 | `Confirming(*Stack*)` | `Cancel` | — | 元の状態 | — |
 | `WorldEditing` | `OnApplicationPause(true)` | `IsDirty == true` | `WorldEditing`（状態は変えない） | **復旧用オートセーブ**を書く。`ResumeNoticePending = true` |
 | `WorldEditing` | `InputFocusLost` | — | 同状態 | 入力の受付を止める（`BlockRayRouter.SetInputEnabled(false)`） |
@@ -302,10 +387,22 @@ Assets/Mrocks/
 | `WorldEditing` | `ResetOriginRequested` | — | `Confirming(ResetOrigin)` | — |
 | `Confirming(ResetOrigin)` | `ApproveResetOrigin` | — | `WorldEditing` | 原点を現在位置へ更新 + 既存ブロック再配置 + `IsDirty` 更新 |
 | `Confirming(ResetOrigin)` | `Cancel` | — | `WorldEditing` | — |
+| **`StartupMenu`** | **起動時のオートセーブ検出** | オートセーブが 1 件以上あり、まだ 1 度も尋ねていない | **`Confirming(RestoreAutosave)`（背面は `StartupMenu`）** | `PendingAutosaveWorldId` に「最新 1 件」のワールド ID を入れる。**自動では復元しない**（W-7） |
+| `Confirming(RestoreAutosave)` | `ApproveRestoreAutosave` | 読込成功 | `WorldEditing` | `TryLoadAutosave` → `WorldSession.BeginRestored`（**`IsDirty = true` で開始**）→ `EnterEditingWithRestoredWorld`。読込後オートセーブを削除 |
+| `Confirming(RestoreAutosave)` | `ApproveRestoreAutosave` | 読込失敗 | `StartupMenu` | トースト「読み込めませんでした。破棄しました」。オートセーブを削除 |
+| `Confirming(RestoreAutosave)` | `DeclineRestoreAutosave` | — | `StartupMenu` | **そのオートセーブを削除**（`Cancel` とは別物。「捨てる」意思表示） |
+| `Confirming(RestoreAutosave)` | `Cancel` | — | `StartupMenu` | 何もしない（ファイルは残る。次回起動でまた聞く） |
+
+> **追加行（`RestoreAutosave`）の背景:** `wants.md` は「保存せずに終了したら警告」を求めるが、Quest では
+> OS 起因の終了でダイアログを出せない（E10）。そこで「OS 中断時に復旧用オートセーブを書き、次回起動時に
+> **ユーザーの明示操作で**復元する」導線を追加した（ユーザー決定 2026-11-29、`03` §5.3 の W-7）。
+> 状態機械の変更点は `ConfirmReason.RestoreAutosave` と下表のメソッド／イベント。
 
 > 「離脱」= 編集モードを抜けて起動メニューへ戻る操作。「終了」= アプリを閉じる操作。`wants.md` の「保存せずにゲームを終了・もしくはワールド編集モードを終了する場合は警告」は両方に対応する。
 
-### 3.3 状態機械の型（C#）
+### 3.3 状態機械の型（C#・実装後の実体）
+
+`Assets/Mrocks/Runtime/Core/Session/AppStateMachine.cs` の実体。
 
 ```csharp
 namespace Mrocks.Core.Session
@@ -324,7 +421,8 @@ namespace Mrocks.Core.Session
     {
         LeaveWorldEditing,
         QuitApplication,
-        ResetOrigin          // 破壊的だが未保存フラグとは無関係の確認
+        ResetOrigin,          // 破壊的だが未保存フラグとは無関係の確認
+        RestoreAutosave       // ★追加（W-7）。起動時にだけ出る「復元する / 復元しない」
     }
 
     public enum PendingAction
@@ -338,19 +436,22 @@ namespace Mrocks.Core.Session
     public sealed class AppStateMachine
     {
         public AppState State { get; private set; } = AppState.Boot;
-
-        /// null でなければモーダル表示中。背面の状態は State に保持。
-        public ConfirmReason? Modal { get; private set; }
-
+        public ConfirmReason? Modal { get; private set; }         // null でなければモーダル表示中
         public PendingAction Pending { get; private set; } = PendingAction.None;
+        public string RequestedWorldId { get; private set; }      // ★読込対象（NotifyLoadFinished まで保持）
+        public string PendingAutosaveWorldId { get; private set; } // ★RestoreAutosave の対象
+        public bool IsConfirming => Modal.HasValue;
 
         public event System.Action<AppState, AppState> StateChanged;   // (from, to)
         public event System.Action<ConfirmReason> ConfirmRequested;
         public event System.Action ConfirmClosed;
         public event System.Action QuitRequested;
         public event System.Action OriginResetApproved;
+        public event System.Action<string> RestoreAutosaveApproved;    // ★引数 = worldId
+        public event System.Action<string> RestoreAutosaveDeclined;    // ★引数 = worldId
+        public event System.Action DiscardApproved;                    // ★「保存せずに閉じた」を区別する
 
-        public void NotifyInitialized(bool success);               // Boot → StartupMenu（失敗時は Boot に留まる）
+        public void NotifyInitialized(bool success);
         public void RequestNewWorld();
         public void RequestLoadWorld(string worldId);
         public void NotifyLoadFinished(bool success);
@@ -358,25 +459,124 @@ namespace Mrocks.Core.Session
         public void NotifySaveFinished(bool success);
         public void RequestLeaveWorld(bool isDirty);
         public void RequestQuit(bool isDirty);
-        public void RequestResetOrigin();                       // ConfirmReason.ResetOrigin を開く
-        public void ResolveConfirm(bool save, bool discard);    // Leave / Quit 用
-        public void ApproveResetOrigin();                       // ResetOrigin 用
+        public void RequestResetOrigin();
+        public bool RequestRestoreAutosave(string worldId);        // ★追加。開けたら true
+        public void ResolveConfirm(bool save, bool discard);       // Leave / Quit 用
+        public void ApproveResetOrigin();                          // ResetOrigin 用
+        public void ApproveRestoreAutosave();                      // ★RestoreAutosave 用
+        public void DeclineRestoreAutosave();                      // ★RestoreAutosave 用（捨てる）
         public void CancelConfirm();
+        public void EnterEditingWithRestoredWorld();               // ★復元経由で WorldEditing へ
     }
 }
 ```
 
 `RequestLeaveWorld(bool isDirty)` / `RequestQuit(bool isDirty)` のように **dirty を外から渡す**。状態機械がセッションを参照しないので EditMode テストが容易。
 
-### 3.4 画面の生成タイミング（T=遷移直後）
+**設計から追加された API とその理由:**
 
-| 画面 | 生成 | 配置 |
+| 追加 | 理由 |
+|---|---|
+| `ConfirmReason.RestoreAutosave` | 起動時の「復元しますか？」を既存のモーダル機構に載せる。`ResetOrigin` と同じ「はい / いいえ」で `ResolveConfirm`（保存 / 破棄）は使わない |
+| `PendingAutosaveWorldId` + `RestoreAutosaveApproved` / `Declined` | 状態機械はファイル I/O を持たない。**対象 ID だけ**を持ち、読み書きは購読側（`AppRoot`）の責務にする |
+| `DiscardApproved` | `ConfirmClosed` だけでは「保存して閉じた」のか「破棄して閉じた」のか区別できず、破棄時のオートセーブ削除（FIX-D）を差し込めない |
+| `RequestedWorldId` | `RequestLoadWorld` の引数を `NotifyLoadFinished` まで保持する。従来は呼び出し側が覚えていた |
+| `EnterEditingWithRestoredWorld()` | `RequestNewWorld` と同じ遷移だが「セッションは購読側が先に用意済み」であることを名前で示す |
+| `ResolveConfirm` が `ResetOrigin` / `RestoreAutosave` を**警告して拒否** | B-1 の実障害（`ResetOrigin` の「実行」が `ResolveConfirm` に落ちてダイアログが固まる）の再発防止を状態機械側でも二重に持つ |
+
+> **不正遷移の扱い:** 例外を投げず `Debug.LogWarning` を出して無視する（UI の二度押し・ライフサイクルイベントの重複でアプリが止まらないことを優先）。
+> `IsConfirming` 中の `RequestSave` / `RequestLeaveWorld` / `RequestQuit` / `RequestResetOrigin` はすべて無視する。
+
+**`WorldSession.BeginRestored`（追加 API）:**
+
+```csharp
+public void BeginRestored(WorldData world)   // IsDirty = true で開始する
+```
+
+オートセーブは「保存されていない変更そのもの」なので、復元直後に `IsDirty == false` だと終了時に警告が出ず、**復元した内容が黙って失われる**。
+実装は「保存済みスナップショットを『同じ ID・同じ Frame・ブロック 0 個』の仮想ワールドとして記録し、現状と比較させる」だけ（指紋方式をそのまま使う）。
+**ブロック 0 個のワールドを復元した場合は `IsDirty == false` になる**が、それは正しい（保存すべき内容が無い）。
+
+### 3.4 画面の生成タイミング（T=遷移直後・実装後の実測）
+
+| 画面 | 生成 | 配置（実装値） |
 |---|---|---|
-| `StartupPanel` | `StartupMenu` 進入時にアクティブ化 | `PanelPlacement.PlaceInFront(distance: 1.5f, eyeHeight: 1.35f)`。以後、頭の向きが 60° 以上変わったら再配置（1 回/0.5s スロットル） |
-| `BlockPalettePanel` | `WorldEditing` 進入時にアクティブ化 | 右手前 0.5m・下 0.2m に「手のひらパレット」として追従（`HandPaletteFollow`）。見失ったら正面へフォールバック |
-| `ToolPanel` | `WorldEditing` 進入時にアクティブ化 | 左手前 0.5m に固定。`UIContainer` の `Grabbable` で手動移動可 |
-| `ConfirmDialog` | `Confirming` 進入時 | 目の前 0.6m に強制配置（どのパネルより手前）。背面パネルの `PointableCanvas` は入力停止 |
-| `StatusBanner` | 常駐 | 視界下 15° に追従。3 秒でフェード |
+| `StartupPanel` | `StartupMenu` 進入時にアクティブ化 | `PanelPlacement.PlaceInFront(eye, 1.5f)`（`AppRoot._startupPanelDistance = 1.5`）。以後 `UIFollow` が **60° 超 or 位置ずれ 0.35m 超**で再配置（0.5 秒スロットル） |
+| `BlockPalettePanel` | `WorldEditing` 進入時にアクティブ化 | 目線から前方 0.45m・右 0.30m・下 0.22m（`AppRoot.PlaceHandsPanels`）。**手の Transform は型参照できない**（`Oculus.VR` を参照しない）ため目線基準で左右に振り分ける |
+| `ToolPanel` | `WorldEditing` 進入時にアクティブ化 | 同上の左 0.30m |
+| `ConfirmDialog` | `Confirming` 進入時 | **目の前 0.7m**（`AppRoot.OnConfirmRequested`）。どのパネルより手前。背面の入力は `BlockRayRouter.SetInputEnabled(false)` で停止 |
+| `StatusBanner` | 常駐 | 目線下 0.28m・距離 1.2m（`UIFollow.BannerDistance` / `BannerDropMeters`）。3 秒保持 + 0.35 秒フェード |
+
+> **逸脱:** 設計時は `BlockPalettePanel` を「右手追従（`HandPaletteFollow`）」、`ToolPanel` を「`UIContainer` の子として左手前」としていた。
+> 実装では **`HandPaletteFollow` を作らず**、`UIContainer` の子にもしていない。理由: (1) ISDK の手の Transform を `MROCKS.App` から型参照できない、
+> (2) `UIContainer` の `Grabbable` は `_throwWhenUnselected: 0` に変更済みだが、パネルを掴んで動かす操作は Ray/Poke の入力と競合するため MVP では
+> 起動時の位置決めだけにした。**パネルは掴んで動かせる**（`Grabbable` は残っている）。
+
+> **`UIContainer._throwWhenUnselected`:** シーン実測で **`0`** に変更済み（設計時の指示どおり。投げても UI が行方不明にならない）。
+> `UIContainer` はシーン root のまま残っており、`ToolPanel` の親にはしていない。
+
+### 3.5 UI 技術の選定（実装後の確定事項）
+
+| 論点 | 実装 | 理由 |
+|---|---|---|
+| テキスト | **レガシー uGUI `Text`**（`UnityEngine.UI.Text`） | このプロジェクトには `TMP_Settings` も `Assets/TextMesh Pro/` も存在しない（実測）。`TextMeshProUGUI` を置くと TMP が「Settings asset not found」で描画を止め、さらに **TMP Importer ダイアログで Editor が止まる**。MVP では uGUI 標準で足りる |
+| 日本語フォント | `Font.CreateDynamicFontFromOSFont(string[], int)` で **OS フォントから動的生成**（`UiFont`） | レガシー `Text` はフォントアセットを要求するが、日本語を含むフォントアセットを同梱していない。候補は `Hiragino Sans`（macOS）→ `Noto Sans CJK JP` → `Droid Sans Fallback`（Android）→ `sans-serif` の順。**解決に失敗したらキャッシュせず次回リトライ**（起動直後は `null` を返すことがある） |
+| `Unity.TextMeshPro` 参照 | asmdef に**残っている** | 実際には未使用。外すと将来 TMP へ移行するときに asmdef を触ることになるので、MVP では残した（**課題**: 未使用参照として整理するか判断） |
+| レイアウト | `LayoutGroup` を使わず **アンカー + `anchoredPosition` で明示配置** | `LayoutGroup` は再構築が 1 フレーム遅れ、PlayMode テストで位置検証が不安定になる。パネル寸法は固定なので手計算で足りる（例外: ワールド一覧の `ScrollRect` の中身だけは `VerticalLayoutGroup`） |
+
+### 3.6 `AppRoot` の責務（アプリの唯一のエントリポイント）
+
+`Assets/Mrocks/Runtime/App/Bootstrap/AppRoot.cs`。**`MonoBehaviour` はこれ 1 つが全体を束ねる。**
+
+| 責務 | 内容 |
+|---|---|
+| サービス束ね | `WorldRepository` / `WorldSession` / `AppStateMachine` を生成。`IOcclusionProvider` / `IAppLifecycleSource` は `UnityEngine.Object` + `Oculus.Interaction.InterfaceAttribute` で受け取り、実行時に interface へキャスト（`PluginServices` 相当の別クラスは**作らなかった**） |
+| 状態機械の駆動 | `AppStateMachine` の全イベントを購読し、画面の表示切替・ワールドの生成/読込/保存・入力の有効化を実行 |
+| 画面の表示制御 | `SetVisible` を呼ぶのは `AppRoot` だけ。各 View は「自分を隠す」判断をしない（非アクティブで置かれたパネルは `Awake` が走らないため） |
+| 確認ダイアログの適用 | `ConfirmDecisionApplier.Apply` を通してのみ状態機械を操作する（§3.7） |
+| 参照解決 | 未設定のシーン参照は `FindAnyObjectByType` で解決（Inspector 配線漏れでも起動する） |
+
+**公開 API（UI から呼ばれる）:** `RequestNewWorld` / `RequestLoadWorld` / `RequestSave` / `RequestLeaveWorld` / `RequestQuit` / `RequestResetOrigin` / `SetGridVisible` / `TryEnableOcclusion`。
+**診断用の公開プロパティ:** `StateMachine` / `Session` / `Repository` / `OcclusionProvider` / `Lifecycle` / `OcclusionEnableResult` / `IsDirty`。
+
+> **逸脱:** 設計時は `PlatformServices`（interface を受けて保持する別 `MonoBehaviour`）を置く前提だったが、
+> **`AppRoot` が直接 `IOcclusionProvider` / `IAppLifecycleSource` を持つ**形にした。間接層を 1 段減らすことで
+> 「Inspector で参照が切れている」ことが即座に分かる（設計 §5.7 の「インストーラの間接層は作らない」を徹底）。
+
+### 3.7 状態機械操作の一本化（`ConfirmResponsePlanner` / `ConfirmDecisionApplier` / `csc.rsp`）
+
+**問題（レビュー B-1 の実障害）:** `ConfirmDialogView` の「実行」が `AppStateMachine.ResolveConfirm(save: true)` を呼んでいたため、
+`ResetOrigin` の確認で「実行」を押すと状態機械が警告して無視し、**ダイアログが開いたまま固まった**。
+`ApproveResetOrigin()` はテストからしか呼ばれておらず、本番経路に穴があった。
+
+**解決:** 「理由 × 押されたボタン → 状態機械への操作」の対応表を純ロジックに切り出し、**本番とテストが同じ関数を通る**ようにした。
+
+| 型 | ファイル | 責務 |
+|---|---|---|
+| `ConfirmButton`（enum） | `App/UI/ConfirmResponse.cs` | `Primary` / `Secondary` / `Cancel` |
+| `ConfirmDecisionKind`（enum） | 同上 | `None` / `SaveAndContinue` / `DiscardAndContinue` / `Cancel` / `ApproveResetOrigin` / `ApproveRestoreAutosave` / `DeclineRestoreAutosave` |
+| `ConfirmResponsePlanner.Resolve(reason, button)` | 同上 | 対応表。**switch 式・既定ラベル無し** |
+| `ConfirmDecisionApplier.Apply(machine, reason, button)` | `App/UI/ConfirmDecisionApplier.cs` | 状態機械への適用（唯一の経路）。`ConfirmDecisionKind` も switch 式で網羅 |
+
+**`ConfirmDialogView` は状態機械を知らない。** `PrimaryRequested` / `SecondaryRequested` / `CancelRequested` を投げるだけ。
+`AppRoot` の `OnConfirmPrimary` / `OnConfirmSecondary` / `OnConfirmCancel` は**すべて** `ApplyConfirmDecision(button)` を通す
+（`OnConfirmCancel` だけ `CancelConfirm()` を直呼びしていたのを FIX-C で統一）。
+
+**強制力（`csc.rsp`）:** `ConfirmReason` / `ConfirmDecisionKind` に値を足すと、対応表の switch 式が全値を扱わなくなり
+**CS8509 がエラーになってビルドが止まる**（§2.2.1）。「新しい理由が黙って保存/破棄に落ちる」ことを型で防ぐ。
+
+**関連する補助型:**
+
+| 型 | ファイル | 責務 |
+|---|---|---|
+| `AutosaveCleanup` | `App/Lifecycle/AutosaveCleanup.cs` | 破棄したワールドのオートセーブを **1 件だけ** 削除（FIX-D）。`AppRoot` から出すことで EditMode でファイルシステム相手に固定できる |
+| `PlacementGate` | `App/Lifecycle/PlacementGate.cs` | 「ゲートが開いていて、かつ `WorldEditing` のときだけ配置を許可」。**モーダル中の配置復活**を防ぐ（レビュー N-1） |
+| `AutosaveThrottle` | `App/Lifecycle/AutosaveThrottle.cs` | 5 秒スロットル + 「未保存でなければ書かない」（I11 / I12） |
+
+> **`DiscardApproved` の副作用順序（重要）:** `ResolveConfirm(discard: true)` は
+> `Pending = ToPending(reason)` → `CloseConfirm()` → **`DiscardApproved?.Invoke()`** → `ExecutePending()` の順に動く。
+> したがって `AppRoot.OnDiscardApproved` の時点では `_session` はまだ**旧ワールドのまま**で、`_session.World.Id` が破棄対象を正しく指す。
+> **購読者を増やすときはこの順序に依存していることを忘れないこと。**
 
 ---
 
@@ -386,7 +586,7 @@ namespace Mrocks.Core.Session
 
 | 事実 | 出所 |
 |---|---|
-| `SampleScene.unity` の `[BuildingBlock] OVRComprehensiveInteractionRig` インスタンスが `_ovrCameraRig: objectReference: {fileID: 0}` を override している | `SampleScene.unity` L1160–1163 |
+| `SampleScene.unity` の `[BuildingBlock] OVRComprehensiveInteractionRig` インスタンスが `_ovrCameraRig` を override していた（修正前は `objectReference: {fileID: 0}`）。**修正後**は `{fileID: 2063217956}`（`OVRCameraRig`）を指す | `SampleScene.unity` L1717–1720 |
 | `OVRComprehensiveInteractionRig.prefab` **自身も** `_ovrCameraRig: {fileID: 0}`（＝プリファブ既定も null） | `Library/PackageCache/com.meta.xr.sdk.interaction.ovr@4e70c9a29106/Runtime/Prefabs/OVRComprehensiveInteractionRig.prefab` L2154–2158 |
 | `OVRCameraRigRef.Start()` は `this.AssertField(_ovrCameraRig, ...)` で検証するが、`AssertField` は**警告ログのみ**で例外を投げない | `.../Runtime/Scripts/Input/OVRCameraRigRef.cs` L84–89 |
 | `CameraRig => _ovrCameraRig` を `TrackingToWorldTransformerOVR.Transform` が直接触るため、null のまま毎フレーム NRE | `.../TrackingToWorldTransformerOVR.cs` L35 |
@@ -394,7 +594,12 @@ namespace Mrocks.Core.Session
 
 → **「シーン override を消す」だけでは直らない。シーン側で明示的に `OVRCameraRig` を代入する。**
 
-### 4.2 修正手順（第一案: `script eval` で注入。推奨）
+### 4.2 修正手順（実行済み: `script eval` で注入）
+
+**この修正は Phase 3 で実施済み**（commit `f6dfa87`）。シーンには既に `_ovrCameraRig` が override として保存されている
+（`SampleScene.unity` L1717–1720: `_ovrCameraRig` → `{fileID: 2063217956}`）。Play Mode の `TrackingToWorldTransformerOVR` NRE は 0 件。
+
+以下は再発時の手順（別シーン・リグ再追加時）。
 
 Editor を起動した状態で、リポジトリ直下から:
 
@@ -441,33 +646,40 @@ unity command scene save
 
 > `component set_field` は `ObjectRef`（`instanceId` / `hierarchyPath` / `globalId`）を受け取る（`Library/PackageCache/com.unity.pipeline@*/Documentation~/commands/scripts.md` L42–54）。`gameobject find --type` が返す identity をそのまま渡せばよい。**第一案のほうが確実**（名前空間・型解決を Unity に任せられる）。
 
-### 4.4 実行時ガード（再発防止。実装フェーズで追加）
+### 4.4 実行時ガード（実装済み: `QuestRigAutoWiring`）
 
-プリファブが読み取り専用である以上、**Building Blocks からリグを再追加すると同じ null が再発する**。`MROCKS.Platform.Quest` に以下を置く。
+プリファブが読み取り専用である以上、**Building Blocks からリグを再追加すると同じ null が再発する**。再発しても
+Play Mode が例外で埋まらないよう、`MROCKS.Platform.Quest` の `QuestRigAutoWiring` が `Awake` で自己修復する。
 
 ```csharp
 namespace Mrocks.Platform.Quest.Rig
 {
     /// OVRCameraRigRef._ovrCameraRig が null のまま起動した場合の最後の砦。
     /// プリファブ既定が null のため、シーン側の配線が失われると NRE が毎フレーム出る。
-    [UnityEngine.DefaultExecutionOrder(-1000)] // OVRCameraRigRef は -90
+    [DisallowMultipleComponent]
+    [UnityEngine.DefaultExecutionOrder(ExecutionOrder)] // OVRCameraRigRef は -90
     public sealed class QuestRigAutoWiring : UnityEngine.MonoBehaviour
     {
+        public const int ExecutionOrder = -1000;
+
         [UnityEngine.SerializeField] private Oculus.Interaction.Input.OVRCameraRigRef _rigRef;
         [UnityEngine.SerializeField] private OVRCameraRig _cameraRig;
         [UnityEngine.SerializeField] private bool _logWhenRepaired = true;
 
-        // Awake で _rigRef.CameraRig == null なら InjectInteractionOVRCameraRig(_cameraRig) し、
-        // 修復したことを 1 回だけ Debug.LogWarning する。_cameraRig も null なら
-        // FindAnyObjectByType<OVRCameraRig>() で探し、見つからなければ LogError。
+        /// <summary>このコンポーネントが配線を修復したか（テスト・診断用）。</summary>
+        public bool DidRepair { get; private set; }
+        // Awake で _rigRef.CameraRig != null なら何もしない（正常系・ログなし）。
+        // null なら InjectInteractionOVRCameraRig(_cameraRig) → DidRepair = true + LogWarning。
+        // _cameraRig も null なら FindAnyObjectByType<OVRCameraRig>() で探し、見つからなければ LogError。
     }
 }
 ```
 
 - **設計判断:** これは「バグを隠す」のではなく「シーンデータの欠落を実行時に自己修復する」。警告ログを必ず出すので、根本原因（シーン配線漏れ）は見えるままにする。
-- このコンポーネントは `SampleScene` の root（例: `AppRoot` と同じ GameObject）に 1 つ置く。
+- `SampleScene` の `MrocksRoot/Support/QuestRigAutoWiring` に置いてある（`SampleScene.unity` L354–386）。
+- 回帰テスト: PlayMode `SceneSmokeTests.QuestRigAutoWiring_RepairsNullRigRef`（`Tests/PlayMode/SceneSmokeTests.cs` L192）。
 
-### 4.5 検証（受け入れ条件）
+### 4.5 検証（受け入れ条件・達成済み）
 
 ```bash
 unity command editor.playmode start
@@ -477,7 +689,9 @@ unity command editor.playmode stop
 ```
 
 - 合格条件: `NullReferenceException` が **0 件**。特に `TrackingToWorldTransformerOVR.get_Transform` が出ないこと。
-- 参考: 修正前は Play Mode 開始直後から 1963 件（`findings.md`）。
+- 参考: 修正前は Play Mode 開始直後から 1963 件（`findings.md`）。**修正後は 0 件**（残る 2 件は
+  Simulator の Depth 非対応に関する既知の `Debug.LogError` で、`NullReferenceException` ではない）。
+- PlayMode で固定: `SceneSmokeTests.RigRef_OvrCameraRig_IsNotNull` / `QuestRigAutoWiring_RepairsNullRigRef`。
 
 ---
 
@@ -502,8 +716,9 @@ namespace Mrocks.Platform
 {
     public enum OcclusionMode
     {
-        Off = 0,
-        Soft = 1
+        Off = 0,    // 遮蔽しない（深度テクスチャを要求しない）
+        Soft = 1,   // 柔らかい遮蔽。Quest の既定（シーンの _occlusionShadersMode: 2）
+        Hard = 2    // 硬い遮蔽。輪郭がくっきりするが、深度の解像度がそのまま出る
     }
 
     /// 現実の物体による遮蔽。実装はプラットフォームごとに別 asmdef。
@@ -529,6 +744,10 @@ namespace Mrocks.Platform
     }
 }
 ```
+
+> **設計から追加:** `OcclusionMode.Hard`。SDK の `OcclusionShadersMode` は `None=0 / HardOcclusion=1 / SoftOcclusion=2` の 3 値。
+> `Off` / `Soft` の 2 値にすると Hard を選べない（要件ではないが、SDK の全能力を抽象が握り潰すのは避ける）。
+> **int へキャストして SDK に渡してはならない**（列挙順が違う）。変換は `Platform.Quest` 側で明示的に行う。
 
 **契約（テストで固定する）:**
 1. `IsSupported == false` のとき `TryEnable` は例外を投げず `false` を返す。
@@ -566,25 +785,32 @@ namespace Mrocks.Platform.Quest.Occlusion
 }
 ```
 
-`TryEnable` の実装要件（SDK の実 API に即す）:
+`TryEnable` の実装（実装後の実体。順序を守ること）:
 
 1. `_depthManager == null` → `Debug.LogError` して `false`。
-2. `EnvironmentDepthManager.IsSupported == false` → 1 回だけ `Debug.Log`（「この環境では深度が供給されません」）して `false`。**例外を投げない。** `enabled = false` にしておく。
-3. 対応環境: `_depthManager.enabled = true` → `IsDepthAvailable` が true になるまでコルーチンで待つ（`_depthWaitTimeoutSeconds` で打ち切り）。
-4. 受信開始したら `_depthManager.OcclusionShadersMode = OcclusionShadersMode.SoftOcclusion`（`none(0)`, `hard(1)`, `soft(2)`。**既存シーンは 2 で設定済み** → `SampleScene.unity` L808）。
-5. **`_depthManager.RemoveHands = false` を明示代入する。** `RemoveHands = true` は「深度から手を除去し CG の手で置き換える」機能であり、`wants.md` が禁止する方式そのもの（W3）。既定値 `0` を **コードで固定**しておく（将来 Inspector で誤って true にされても起動時に戻す）。
-6. `RunningChanged` は値が変わったときだけ発火。
+2. `EnvironmentDepthManager.IsSupported == false` → 1 回だけ `Debug.LogWarning`（「この実行環境では Environment Depth が供給されません」）して `false`。**例外を投げない。** `_depthManager.enabled == true` なら `false` に落とす。
+3. `mode == OcclusionMode.Off` → `Disable()` して `true`（要求は受け付けた）。
+4. `_depthManager.RemoveHands = false` を**明示代入**（`enabled = true` の直前）。
+5. `_depthManager.enabled = true`（`DidEnableDepthManager` を立てる）→ `IsDepthAvailable` が既に true なら即モード確定、そうでなければ **コルーチンで待つ**（ポーリング 0.1 秒、`_depthWaitTimeoutSeconds` で打ち切り）。
+6. 受信開始で `OcclusionShadersMode = mode == Hard ? HardOcclusion : SoftOcclusion`。マテリアルが `SOFT_OCCLUSION` / `HARD_OCCLUSION` キーワードに対応している必要がある（`EnvironmentDepth/OcclusionLit`）。
+7. **`RemoveHands = false` は `Awake` でも強制**する（Inspector の値を信用しない。設計 P6）。
+8. `RunningChanged` は値が変わったときだけ発火（`SetRunning`）。
+9. タイムアウト時は `Mode = Off` / `IsRunning = false` + `LogWarning`。**アプリは止めない**（§5.5）。
 
-`Disable()`: `OcclusionShadersMode = None` → `enabled = false`。`IsRunning = false` を通知。
+`Disable()`: `StopWait()` → `Mode = Off` → `OcclusionShadersMode = None` → `enabled = false` → `SetRunning(false)`。
+
+> **注意（実測）:** `EnvironmentDepthManager._occlusionShadersMode` のシーン値は `2`（SoftOcclusion）だが、
+> `TryEnable(OcclusionMode.Soft)` を呼ぶと `ApplyShadersMode` が **SoftOcclusion を再代入**する（値は変わらない）。
+> `Hard` を要求した場合だけ `HardOcclusion` に切り替わる。既定は `AppRoot._occlusionMode = OcclusionMode.Soft`。
 
 ### 5.4 二重管理を避ける方針（`AROcclusionFeature` の扱い）— **重要**
 
-現状、シーンには 2 系統のオクルージョン関連が存在する。
+シーンには 2 系統のオクルージョン関連が存在する。
 
-| 系統 | 実体 | 現状 |
+| 系統 | 実体 | 現状（実測） |
 |---|---|---|
-| Meta XR Core SDK 系 | `EnvironmentDepthManager`（`Meta.XR.EnvironmentDepth`）コンポーネント + `EnvironmentDepth/OcclusionLit` シェーダ | シーンに配置済み・`_occlusionShadersMode: 2` |
-| AR Foundation / Unity OpenXR Meta 系 | `AROcclusionFeature`（OpenXR Feature）+ `MetaOpenXROcclusionSubsystem` + `AROcclusionManager` / `ARShaderOcclusion` コンポーネント | `AROcclusionFeature` は **Android で `m_enabled: 1`**（`OpenXR Package Settings.asset` L2128–2130）。コンポーネントはシーンに無い |
+| Meta XR Core SDK 系 | `EnvironmentDepthManager`（`Meta.XR.EnvironmentDepth`）コンポーネント + `EnvironmentDepth/OcclusionLit` シェーダ | シーンに配置済み・`_occlusionShadersMode: 2` / `_removeHands: 0`（`SampleScene.unity` L1163–1164） |
+| AR Foundation / Unity OpenXR Meta 系 | `AROcclusionFeature`（OpenXR Feature）+ `MetaOpenXROcclusionSubsystem` + `AROcclusionManager` / `ARShaderOcclusion` コンポーネント | `AROcclusionFeature` は **Android で `m_enabled: 1`**（`OpenXR Package Settings.asset` L2128–2130）、Standalone は `m_enabled: 0`（L175–177）。コンポーネントはシーンに無い |
 
 **決定: アプリのオクルージョンを制御するのは `EnvironmentDepthManager` 一本。** 根拠と禁止事項を明確化する。
 
@@ -593,15 +819,18 @@ namespace Mrocks.Platform.Quest.Occlusion
 2. **禁止: `AROcclusionManager` / `ARShaderOcclusion` コンポーネントを追加しない。**
    これらを追加すると AR Foundation 側が同じ `XROcclusionSubsystem` を start/stop し、`EnvironmentDepthManager` と**サブシステムのライフサイクルを取り合う**。これが本当の二重管理。シーンに追加しないことを AGENTS 運用ルールとして明記する。
 3. **禁止: `AROcclusionFeature.m_EnableHandRemoval` を有効にしない。**
-   現状 `0`（`OpenXR Package Settings.asset` L2140）。`EnvironmentDepthManager.RemoveHands` と二重の手除去経路になる。`EnvironmentDepthManager` 側で `RemoveHands = false` 固定にしているので、両方 false で一致させておく。
+   現状 `0`（`OpenXR Package Settings.asset` L187 / L2140）。`EnvironmentDepthManager.RemoveHands` と二重の手除去経路になる。`EnvironmentDepthManager` 側で `RemoveHands = false` 固定にしているので、両方 false で一致させておく。
 4. **シェーダは 1 系統に統一する。** ブロックのマテリアルは `EnvironmentDepth/OcclusionLit`（または `EnvironmentDepth/URP/OcclusionUnlit`）のみを使う。AR Foundation の遮蔽シェーダ（`AR/Basic Occlusion` 系）は使わない。
 5. **Standalone（Editor/Simulator）では `AROcclusionFeature` が `m_enabled: 0`。** これはそのままにする。Simulator の depth 非供給（W5）と整合する。**Standalone 側を 1 にしない**（Editor で不要なサブシステムを起動しない）。
 
-> 実装時のチェックリスト（`04-implementation-plan.md` のタスク T0 に含める）
-> - [ ] `SampleScene` に `AROcclusionManager` コンポーネントが無いこと
-> - [ ] `AROcclusionFeature Android` が `m_enabled: 1` のままであること
-> - [ ] `EnvironmentDepthManager._removeHands: 0` のままであること
-> - [ ] `EnvironmentDepthManager._occlusionShadersMode: 2` のままであること
+> **チェックリスト（実装済み・テストで固定）**
+> - [x] `SampleScene` に `AROcclusionManager` コンポーネントが無いこと — PlayMode `SceneSmokeTests.Scene_DoesNotUse_AROcclusionManager`
+> - [x] `AROcclusionFeature Android` が `m_enabled: 1` のままであること（実測 L2130）
+> - [x] `EnvironmentDepthManager._removeHands: 0` のままであること — PlayMode `SceneSmokeTests.EnvironmentDepthManager_RemoveHands_IsFalse`
+> - [x] `EnvironmentDepthManager._occlusionShadersMode: 2` のままであること（実測 L1163）
+>
+> **残る穴:** `Scene_DoesNotUse_AROcclusionManager` は**シーン上の `MonoBehaviour` しか見ない**ので、
+> OpenXR 機能側の `m_enabled` の反転は検出しない。`OpenXR Package Settings.asset` を読むテストは未実装（課題）。
 
 ### 5.5 Simulator（depth なし）フォールバック設計
 
@@ -629,44 +858,42 @@ macOS の Meta XR Simulator は Environment Depth を供給しない（W5: Windo
 
 asmdef の `includePlatforms` により、Quest 実装は visionOS ビルドに含まれず、visionOS 実装は Quest ビルドに含まれない。**ビルド時の切り分けが asmdef で成立する。**
 
-### 5.7 プラットフォーム実装の差し込み方（DI コンテナを使わない）
+### 5.7 プラットフォーム実装の差し込み方（DI コンテナを使わない・`PlatformServices` は作らなかった）
 
 ```csharp
 namespace Mrocks.App.Bootstrap
 {
-    /// 素の参照束。Zenject / VContainer / ECS は導入しない。
-    public sealed class PlatformServices : UnityEngine.MonoBehaviour
+    /// アプリの唯一のエントリポイント。Zenject / VContainer / ECS は導入しない。
+    public sealed class AppRoot : MonoBehaviour
     {
         // ISDK と同じ流儀: UnityEngine.Object + Interface 属性でシリアライズし、
         // 実行時に interface へキャストする。これで asmdef 依存を切れる。
-        [UnityEngine.SerializeField, Oculus.Interaction.Interface(typeof(Mrocks.Platform.IOcclusionProvider))]
-        private UnityEngine.Object _occlusionProviderSource;
+        [SerializeField, Oculus.Interaction.Interface(typeof(IOcclusionProvider))]
+        private Object _occlusionProviderSource;
 
-        [UnityEngine.SerializeField, Oculus.Interaction.Interface(typeof(Mrocks.Platform.IAppLifecycleSource))]
-        private UnityEngine.Object _lifecycleSource;
+        [SerializeField, Oculus.Interaction.Interface(typeof(IAppLifecycleSource))]
+        private Object _lifecycleSource;
 
-        public Mrocks.Platform.IOcclusionProvider OcclusionProvider { get; private set; }
-        public Mrocks.Platform.IAppLifecycleSource Lifecycle { get; private set; }
+        public IOcclusionProvider OcclusionProvider { get; private set; }
+        public IAppLifecycleSource Lifecycle { get; private set; }
 
         private void Awake()
         {
-            OcclusionProvider = _occlusionProviderSource as Mrocks.Platform.IOcclusionProvider;
-            Lifecycle         = _lifecycleSource as Mrocks.Platform.IAppLifecycleSource;
+            OcclusionProvider = _occlusionProviderSource as IOcclusionProvider;
+            Lifecycle         = _lifecycleSource as IAppLifecycleSource;
 
-            if (OcclusionProvider == null)
-                UnityEngine.Debug.LogError("[MROCKS] IOcclusionProvider が未設定です。" +
-                    "シーンに EnvironmentDepthOcclusionProvider を置き、AppRoot から参照してください。");
-            if (Lifecycle == null)
-                UnityEngine.Debug.LogError("[MROCKS] IAppLifecycleSource が未設定です。" +
-                    "シーンに QuestAppLifecycleSource を置き、AppRoot から参照してください。");
+            if (OcclusionProvider == null) Debug.LogWarning("[MROCKS] AppRoot: IOcclusionProvider が未設定です。遮蔽なしで動作します。…");
+            if (Lifecycle == null)         Debug.LogWarning("[MROCKS] AppRoot: IAppLifecycleSource が未設定です。…");
         }
     }
 }
 ```
 
 - `Oculus.Interaction.InterfaceAttribute` は ISDK の公開属性。`Oculus.Interaction` への依存で済む（`MROCKS.App` の参照内）。
-- **インストーラの間接層は作らない。** シーンに直接 `EnvironmentDepthOcclusionProvider`（`IOcclusionProvider` 実装）と `QuestAppLifecycleSource`（`IAppLifecycleSource` 実装）を置き、`PlatformServices` から参照する。1 段減らすことで「参照が切れている」ことが Inspector で即座に分かる。
+- **インストーラも中間クラスも作らない。** 設計時は `PlatformServices`（`IOcclusionProvider` を受けて保持する別 `MonoBehaviour`）を挟む前提だったが、実装では **`AppRoot` が直接シリアライズ参照を持つ**。1 段減らすことで「参照が切れている」ことが Inspector で即座に分かる。
 - `EnvironmentDepthOcclusionProvider` / `QuestAppLifecycleSource` はどちらも `MROCKS.Platform.Quest`（A3）の `MonoBehaviour`。**`AppRoot` は型名を知らず、`IOcclusionProvider` / `IAppLifecycleSource` としてだけ扱う。** asmdef の参照（A4 が A3 を参照しない）と整合する。
+- **未設定時のログは `LogWarning`（`LogError` ではない）。** 遮蔽もライフサイクルも「無くても動く」設計なので、起動を止める理由がない（遮蔽なしでフォールバックする。§5.5）。
+- 別の `MonoBehaviour` が `IAppLifecycleSource` を別途必要とする場合（`InputFocusGate` / `UnsavedChangesWatcher`）は、**それぞれが自前で `Interface` 属性付き参照を持つ**。`AppRoot` から配線を配らない（参照が分散するが、Inspector で「誰が何を必要としているか」が見える）。
 
 ---
 
@@ -676,62 +903,100 @@ namespace Mrocks.App.Bootstrap
 SampleScene
 ├── Directional Light                     （既存・維持）
 ├── Global Volume                          （既存・維持）
-├── [BuildingBlock] OVRComprehensiveInteractionRig （既存・_ovrCameraRig を配線）
-├── Pointable Canvas Module                （既存・維持。exclusive 設定を確認）
-├── UIContainer                            （既存・Grabbable。ToolPanel の親として流用）
-│   └── EmptyUIBackplateWithCanvas         （既存。ToolPanel の中身を載せる）
+├── [BuildingBlock] OVRComprehensiveInteractionRig （既存・_ovrCameraRig を配線済み）
+├── Pointable Canvas Module                （既存・維持。_exclusiveMode: 1 を実測確認）
+├── UIContainer                            （既存・Grabbable。_throwWhenUnselected を 0 に変更済み）
 ├── GrabBar                                （既存・維持）
 ├── ISDK_HandGrabInteraction               （既存・維持）
+├── ISDK_PokeInteraction                   （既存・維持）
 ├── PassthroughLayer                       （既存・OVRPassthroughLayer）
 ├── OVRCameraRig                           （既存。_trackingOriginType: 1 = FloorLevel を維持）
 ├── EnvironmentDepthManager                （既存。_occlusionShadersMode: 2, _removeHands: 0）
-├── Sphere                                 （削除推奨。デモ残骸 + ball-color.mat）
-└── MrocksRoot                             ★新規（空 GameObject）
-    ├── AppRoot                            AppRoot / PlatformServices / AppStateMachineRunner
-    ├── EnvironmentDepthOcclusionProvider  IOcclusionProvider 実装（A3）
-    ├── QuestAppLifecycleSource            IAppLifecycleSource 実装（A3）
-    ├── QuestRigAutoWiring                 _ovrCameraRig null の実行時ガード（A3）
-    ├── Interaction
-    │   └── BlockRayRouter                 IsdkBlockRaySource x2 を集約
-    ├── WorldRoot                          生成ブロックの親（実行時）
-    │   ├── Blocks
-    │   └── Preview
-    ├── GridRoot                           GridLineRenderer の親
-    └── UI
+├── Directional Light / Global Volume      （既存・維持）
+├── WorldRoot                              ★WorldRenderer + Blocks の親
+├── GridRoot                               ★GridLineRenderer
+│   └── OriginMarker                       ★OriginMarkerRenderer（子なので SetActive で消さない）
+└── MrocksRoot                             ★空 GameObject（論理的なまとめ）
+    ├── AppRoot                            ★唯一のエントリポイント。Occlusion/Lifecycle の interface 参照も持つ
+    ├── BlockPlacementController           ★配置 / 削除
+    ├── BlockPreviewVisual                 ★2 段階プレビュー
+    ├── BlockRayRouter                     ★IsdkBlockRaySource × 2 を primary として保持
+    ├── UIFollow                           ★パネル追従
+    ├── Support                            ★（入れ物）
+    │   ├── EnvironmentDepthOcclusionProvider  IOcclusionProvider 実装（A3）
+    │   ├── QuestAppLifecycleSource            IAppLifecycleSource 実装（A3）
+    │   ├── QuestRigAutoWiring                 _ovrCameraRig null の実行時ガード（A3）
+    │   ├── QuestPlatformInfo                  IPlatformInfo 実装（A3）
+    │   ├── InputFocusGate
+    │   └── UnsavedChangesWatcher
+    └── UI                                 ★
         ├── StartupPanel                   （非アクティブで保持）
-        ├── BlockPalettePanel              （右手追従）
-        ├── ToolPanel                      （左手前）
-        ├── ConfirmDialog                  （モーダル）
-        └── StatusBanner
+        ├── BlockPalettePanel              （非アクティブで保持）
+        ├── ToolPanel                      （非アクティブで保持）
+        ├── ConfirmDialog                  （非アクティブで保持）
+        └── StatusBanner                   （非アクティブで保持）
 ```
 
-**`UIContainer` を流用する理由:** `wants.md` の「ユーザーの目の前へ表示」「設定パネル」は、既にシーンにある `UIContainer`（`Rigidbody` + `Grabbable` + `SphereCollider` + `EmptyUIBackplateWithCanvas`）で要件を満たせる。**作り直さない。**
+> **実測の補足（`SampleScene.unity`）:**
+> - `IsdkBlockRaySource` は **[BuildingBlock] OVRComprehensiveInteractionRig のプレハブインスタンス配下に追加**されている
+>   （`m_AddedComponents` で 2 つ。`_sourceId: right-controller` / `right-hand`）。`MrocksRoot` の子ではない。
+> - `WorldRoot` / `GridRoot` は **シーン root**（`MrocksRoot` の子ではない）。`WorldRenderer` が `GridRoot` の
+>   `GridLineRenderer` と `OriginMarker` をシリアライズ参照している。
+> - 5 つの UI パネルはすべて `m_IsActive: 0` で保存されており、`AppRoot` が `SetVisible(true)` したときに
+>   `Awake → BuildUi` が走る（`PanelView` の設計。§3.6）。
+> - `Sphere`（デモ残骸）は**既に削除済み**（シーンに存在しない）。`ball-color.mat` も参照されていない。
 
-ただし `UIContainer` は `_throwWhenUnselected: 1`（`SampleScene.unity` L1607）なので、投げると UI が行方不明になる。`ToolPanel` として使う場合は `_throwWhenUnselected: 0` に変更し、`GrabBar` で位置調整できるようにする。
+**`UIContainer` を流用する理由:** `wants.md` の「ユーザーの目の前へ表示」「設定パネル」は、既にシーンにある `UIContainer`（`Rigidbody` + `Grabbable` + `SphereCollider`）で要件を満たせる。**作り直さない。**
+
+ただし `UIContainer` は `_throwWhenUnselected: 1` だったので、投げると UI が行方不明になる。**実装で `0` に変更済み**（`SampleScene.unity` L2312）。
+なお **`ToolPanel` の親にはしていない**（§3.4 の逸脱参照）。`UIContainer` はシーン root に残っている。
 
 ---
 
 ## 7. レイヤとマテリアル
 
-### 7.1 レイヤ追加（`TagManager.asset` に追加する。実装フェーズ）
+### 7.1 レイヤ追加（`TagManager.asset`・実装済み）
 
-| レイヤ | 用途 | 理由 |
+| レイヤ番号 | 名前 | 用途 | 理由 |
+|---|---|---|---|
+| 8 | `MrocksBlock` | 配置済みブロック | 配置レイのヒット対象を限定する（UI や手を拾わない） |
+| 9 | `MrocksPreview` | 配置プレビュー | レイのヒット対象外（`Physics` レイヤマスクで除外） |
+
+実測: `TagManager.asset` L43–44。名前解決は `MrocksLayers`（`App/World/MrocksLayers.cs`）が行い、
+**未定義なら `0`（Default）へフォールバックして 1 度だけ警告**する（別プロジェクトへコピーしたときに描画を止めないため）。
+
+配置レイのヒットマスクは `MrocksLayers.PlacementHitMask = (1 << 0) | BlockMask`（Default + MrocksBlock）。
+
+### 7.2 マテリアル（実装後の実体）
+
+`.mat` アセットは `Assets/Mrocks/Materials/` に 3 つ存在する（`BlockLit.mat` / `BlockOutline.mat` / `GridLine.mat`）。
+**ただしシーンからは参照されておらず、実行時の描画には使われない。** 実行時は `BlockMaterials.Create` が
+`Shader.Find` で **マテリアルを生成**する（`hideFlags = HideAndDontSave`、`enableInstancing = true`）。
+`.mat` アセットは `WorldRendererTests.MaterialAssets_ExistWithExpectedShaders` が「シェーダ名の期待値」を固定するためだけに存在する。
+
+| 用途 | シェーダ名（文字列定数） | 色プロパティ | 理由 |
+|---|---|---|---|
+| ブロック本体 | `EnvironmentDepth/OcclusionLit`（`BlockMaterials.LitShaderName`） | `_Color` | 遮蔽に対応。URP/BiRP 両対応 |
+| 透明度 0% の輪郭 / プレビュー | `EnvironmentDepth/URP/OcclusionUnlit`（`BlockMaterials.UnlitShaderName`） | `_BaseColor` | 0% でも位置が分かるようにする |
+| グリッド線 / 原点マーカー | `Universal Render Pipeline/Unlit`（`BlockMaterials.GridShaderName`） | `_BaseColor` | 遮蔽不要。線は常に見えていてほしい |
+| フォールバック | `Universal Render Pipeline/Unlit`（`BlockMaterials.FallbackShaderName`） | — | シェーダが見つからないときにピンク（エラー）にしない |
+
+**ブレンド方式（実測・重要）:**
+
+| シェーダ | Blend | 意味 |
 |---|---|---|
-| `MrocksBlock` | 配置済みブロック | 配置レイのヒット対象を限定する（UI や手を拾わない） |
-| `MrocksPreview` | 配置プレビュー | レイのヒット対象外（`Physics` レイヤマスクで除外） |
+| `EnvironmentDepth/OcclusionLit` | **`Blend One OneMinusSrcAlpha`**（乗算済み） | `_Color.rgb` をそのまま渡すと **RGB が加算されて明るく飛ぶ**。`BlockAppearanceResolver` が **RGB も α 倍**する |
+| `EnvironmentDepth/URP/OcclusionUnlit` | `Blend SrcAlpha OneMinusSrcAlpha`（通常） | α を掛けない |
 
-現在のレイヤは `Default` / `TransparentFX` / `Ignore Raycast` / `Water` / `UI` のみ（実測 `TagManager.asset` L35–41）。**新しい物理レイヤを 2 つ追加する。**
+`BlockAppearanceResolver.Resolve(color, alpha01)`:
+- `alpha01 <= 0` → `TransparentOutline`（`OcclusionUnlit`）+ `_BaseColor = linear`（α = `OutlineAlpha = 0.15`）
+- それ以外 → `Lit`（`OcclusionLit`）+ `(_Color.rgb * α, α)`（乗算済みブレンド用に事前乗算）
 
-### 7.2 マテリアル
+色は `PaletteSpec.Linear(color)`（sRGB hex → `Color.linear`）で求める。**Linear 値をハードコードしない。**
 
-| 用途 | シェーダ | 理由 |
-|---|---|---|
-| ブロック本体 | `EnvironmentDepth/OcclusionLit`（SDK 同梱, `Shaders/EnvironmentDepth/OcclusionLit.shader`） | 遮蔽に対応。URP/BiRP 両対応 |
-| ブロック（透明度 0% の輪郭） | `EnvironmentDepth/URP/OcclusionUnlit` を `_BaseColor` の α だけ上げて使用 | 0% でも位置が分かるようにする |
-| プレビュー | 上記 + 半透明 + 発光 | — |
-| グリッド線 | URP Unlit（遮蔽不要） | 線は常に見えていてほしい |
-
-**未確認（推測）:** `OcclusionLit` / `OcclusionUnlit` は `Tags { "RenderType" = "Opaque" }` かつ `Blend SrcAlpha OneMinusSrcAlpha, One OneMinusSrcAlpha` の構成（`OcclusionUnlit.shader` L35–38）。α < 1 の半透明ブロックで描画順の問題が出る可能性がある。出た場合は Shader Graph + `EnvironmentOcclusionURP` サブグラフで Transparent 版を作る。**この検証は Quest 3 実機が必要**（E1）。
+**未確認（推測・実機確認が必要）:** `OcclusionLit` は `Tags { "RenderType" = "Opaque" }` かつ ZWrite On のままなので、
+α < 1 の半透明ブロックで**描画順の問題**が出る可能性がある。出た場合は Shader Graph + `EnvironmentOcclusionURP` サブグラフで
+Transparent 版を作る。**この検証は Quest 3 実機が必要**（E1）。→ §10 の実機確認項目。
 
 ---
 
@@ -739,17 +1004,28 @@ SampleScene
 
 `DefaultExecutionOrder` で順序を固定する。DI フレームワークは使わない。
 
-| 順序 | コンポーネント | 責務 |
-|---|---|---|
-| -1000 | `QuestRigAutoWiring` | `OVRCameraRigRef._ovrCameraRig` の null 修復 |
-| -500 | `PlatformServices` | `IOcclusionProvider` / `IAppLifecycleSource` 解決、`Application.persistentDataPath` 検証 |
-| -450 | `AppRoot` | `WorldRepository` 生成、`AppStateMachine` 生成、画面 View の解決 |
-| -400 | `BlockRayRouter` | `IsdkBlockRaySource` の収集と優先度解決 |
-| -350 | `InputFocusGate` | フォーカス購読（`BlockRayRouter` の後） |
-| 0 | 各 View | 表示のみ |
-| 100 | `UnsavedChangesWatcher` | ライフサイクルイベント購読（他が初期化された後） |
+| 順序 | コンポーネント | 実装での付与 | 責務 |
+|---|---|---|---|
+| -1000 | `QuestRigAutoWiring` | **`[DefaultExecutionOrder(-1000)]` あり** | `OVRCameraRigRef._ovrCameraRig` の null 修復 |
+| -450 | `AppRoot` | **`[DefaultExecutionOrder(-450)]` あり** | `WorldRepository` / `AppStateMachine` 生成、画面 View の解決、`IOcclusionProvider` 解決（旧 `PlatformServices` の責務を吸収） |
+| -410 | `IsdkBlockRaySource` | **あり** | `IsAvailable` / `IsOverUI` をルーターが読む前に更新 |
+| -400 | `BlockRayRouter` | **あり** | `BlockRaySelector.Tick` の駆動 |
+| -350 | `InputFocusGate` | **あり** | フォーカス購読（`BlockRayRouter` の後） |
+| -300 | `WorldRenderer` | **なし**（定数のみ） | `WorldData` → シーン構築。`BlockPlacementController` から同期呼び出しされるため実害なし |
+| -250 | `BlockPreviewVisual` | **なし**（定数のみ） | プレビュー描画。同上 |
+| -200 | `BlockPlacementController` | **あり** | 配置 / 削除（`Update`） |
+| 0 | `PanelView`（各 View の基底） | **あり**（`PanelView.ExecutionOrder = 0`） | 表示のみ。`LateUpdate` で `Canvas.worldCamera` 補正 |
+| 100 | `UnsavedChangesWatcher` | **あり** | ライフサイクルイベント購読（他が初期化された後） |
+| 100 | `UIFollow` | **あり**（`[DefaultExecutionOrder(100)]` 直書き） | パネル追従 |
 
-`Boot` 完了条件: 上記すべての `Awake` が終わり、`Start` で `AppStateMachine.NotifyInitialized()` を呼ぶ（`Boot` → `StartupMenu`）。
+**設計書 §8 との不一致（実測）:** 設計時の表にあった `PlatformServices`（-500）は**存在しない**（§5.7）。
+また `WorldRenderer` / `BlockPreviewVisual` には `ExecutionOrder` 定数と XML doc のコメントはあるが
+**`[DefaultExecutionOrder]` 属性が付いていない**。両者とも `BlockPlacementController.Update` から
+同期呼び出しされるため順序に依存せず、実害は無い。**属性を足すか、定数を消すかを決めるのが課題。**
+
+`Boot` 完了条件: 上記すべての `Awake` が終わり、`AppRoot.Start` で
+`_stateMachine.NotifyInitialized(IsInitialized)` → `TryEnableOcclusion()` を呼ぶ（`Boot` → `StartupMenu`）。
+読込・保存は同期なので `WorldLoading` / `Saving` は 1 回の呼び出しの中で完結し、観測上ほぼ見えない。
 
 ---
 
@@ -763,3 +1039,24 @@ SampleScene
 | 状態機械を純 C# で実装 | EditMode で全遷移をテストできる | MonoBehaviour の状態フラグ → 遷移の網羅テストが書けない |
 | ブロック配置のレイ判定を自前計算 | スナップ計算を純関数としてテストできる。UI との干渉も `RayInteractor.State` 1 つで判定できる | セルごとに `RayInteractable` を置く → 数千セルで破綻 |
 | オクルージョンは `EnvironmentDepthManager` 一本 | AGENTS.md の指示。`AROcclusionFeature` は下位供給元で競合しない（§5.4） | AR Foundation の `AROcclusionManager` に寄せる → 既存実装を捨てることになる |
+| **「理由 × ボタン → 状態機械操作」を純ロジックの対応表に切り出す**（§3.7・実装で追加） | `ConfirmDialogView` が状態機械の内部事情を知ると B-1（ダイアログが固まる）を再発させる。本番とテストが同じ関数を通る | View が理由ごとに if 分岐 → テストが本番経路を通らない |
+| **`csc.rsp` で CS8509 をエラー化**（§2.2.1・実装で追加） | enum 追加時の分岐漏れをコンパイルで止める。`#pragma warning error` は CS1634 で不可 | コメントとレビューで守る → B-1 と同じ穴が再発する |
+| **`IsDirty` を指紋比較で導出**（実装で追加した含意） | 「配置して削除して元に戻した」で誤警告を出さない。`MarkSaved` の呼び忘れ事故も起きない | bool フラグ → 復元（`BeginRestored`）で「未保存から開始」を表現できない |
+
+---
+
+## 10. 実機確認が必要な未検証事項（Simulator では判定できない）
+
+Simulator（macOS）は Environment Depth を供給しない（W5）ため、以下は **Quest 3 実機でのみ**判定できる。
+設計としては「判定できていない」ことを明示し、PlayMode テストの対象外とする。
+
+| # | 項目 | なぜ Simulator で判定できないか | 関連 |
+|---|---|---|---|
+| H1 | **日本語フォントが表示されるか** | `UiFont` は `Font.CreateDynamicFontFromOSFont` で OS フォントを要求する。macOS は `Hiragino Sans` で解決できるが、**Android に `Noto Sans CJK JP` / `Droid Sans Fallback` がある保証はない**。解決できないと豆腐（□）になる | `03` §3.2 |
+| H2 | **グリッド線の視認性** | `MeshTopology.Lines` は 1px 固定。Simulator の描画解像度と HMD の実解像度・レンズ収差で見え方が違う | `04` T7 |
+| H3 | **半透明ブロックの描画順** | `OcclusionLit` は ZWrite On / `RenderType=Opaque` のまま。α < 1 で前後関係が破綻しないかは実機の深度テクスチャが要る | `01` §7.2 |
+| H4 | **遮蔽そのものの見た目**（Soft / Hard） | depth が供給されない | `01` §5.5 |
+| H5 | **`Canvas.worldCamera` の `LateUpdate` 補正が安定するか** | `PointableCanvas` が `OnEnable` で `worldCamera` を上書きする。実機のフレーム順で競合しないかは未確認 | `03` §3.2 |
+| H6 | **フォーカス往復時に配置が復活しないか** | `PlacementGate` で論理的に防いでいるが、Universal Menu の実際のイベント順は実機依存 | `03` §2.3 |
+| H7 | **Depth API の近距離精度（0.2m 未満）** | 実機のみ。`_minimumPlacementDistance = 0.3m` で回避しているが、境界の見え方は未確認 | `03` §4.5 |
+| H8 | **削除モードで「何が消えるか」の視覚フィードバックが無い** | 設計上の未解決（削除モードでは配置プレビューを出さない）。実機で誤削除が起きるかは運用次第 | `03` §1.6 |
