@@ -1,0 +1,22 @@
+{
+  "name": "MROCKS.Tests.EditMode",
+  "rootNamespace": "Mrocks.Tests.EditMode",
+  "references": [
+    "MROCKS.Core",
+    "MROCKS.Platform.Abstractions",
+    "MROCKS.Platform.Quest",
+    "MROCKS.App",
+    "Oculus.Interaction",
+    "UnityEngine.TestRunner",
+    "UnityEditor.TestRunner"
+  ],
+  "includePlatforms": ["Editor"],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": true,
+  "precompiledReferences": ["nunit.framework.dll"],
+  "autoReferenced": false,
+  "defineConstraints": ["UNITY_INCLUDE_TESTS"],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

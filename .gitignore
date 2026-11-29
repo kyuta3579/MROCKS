@@ -1,1 +1,3 @@
 *.apk
+# AI agent の計画ファイル（ローカルのみ）
+.planning/
