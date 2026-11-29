@@ -1,0 +1,143 @@
+namespace Mrocks.App.UI
+{
+    using System;
+    using UnityEngine;
+    using UnityEngine.UI;
+
+    /// <summary>
+    /// 編集モードのツールパネル（グリッド表示 / 原点再設定 / 保存 / 離脱 / 終了）。設計 03 §3.4。
+    /// </summary>
+    /// <remarks>
+    /// <para>構成（設計 03 §3.4）:</para>
+    /// <code>
+    /// 480x520 px
+    /// ├── "グリッド表示"      [Toggle] → グリッド線の ON/OFF
+    /// ├── "原点を再設定"      [Button] → 確認ダイアログ経由（破壊的）
+    /// ├── "保存"              [Button]
+    /// ├── "編集モードを終了"  [Button]
+    /// └── "終了"              [Button]
+    /// </code>
+    /// <para>
+    /// <b>この View は何も判断しない。</b>押下はすべて event で外へ投げ、判断は <c>AppRoot</c> と
+    /// <c>AppStateMachine</c> が行う（未保存ならダイアログ、など）。
+    /// </para>
+    /// <para>
+    /// <b>「原点を再設定」は破壊的なので必ず確認を挟む</b>（設計 03 §3.4）。そのためこの View は
+    /// <see cref="OriginResetRequested"/> を投げるだけで、実際の再配置は <c>AppRoot</c> が
+    /// <see cref="Mrocks.Core.Grid.GridRebase.RebaseWorld"/> で行う。
+    /// </para>
+    /// </remarks>
+    [DisallowMultipleComponent]
+    public sealed class ToolPanelView : PanelView
+    {
+        /// <summary>パネルの幅（px）。設計 03 §3.2。</summary>
+        public const float PanelWidth = 480f;
+
+        /// <summary>パネルの高さ（px）。設計 03 §3.2。</summary>
+        public const float PanelHeight = 520f;
+
+        /// <summary>手元 0.55m に置くので 1px = 0.6mm。</summary>
+        protected override float PanelScale => 0.0006f;
+
+        /// <summary>グリッド表示のトグルが変わった。</summary>
+        public event Action<bool> GridVisibilityChanged;
+
+        /// <summary>「原点を再設定」が押された。</summary>
+        public event Action OriginResetRequested;
+
+        /// <summary>「保存」が押された。</summary>
+        public event Action SaveRequested;
+
+        /// <summary>「編集モードを終了」が押された。</summary>
+        public event Action LeaveRequested;
+
+        /// <summary>「終了」が押された。</summary>
+        public event Action QuitRequested;
+
+        private Toggle _gridToggle;
+        private Text _dirtyBadge;
+
+        /// <summary>グリッド表示のトグル（テスト用）。</summary>
+        public Toggle GridToggle => _gridToggle;
+
+        /// <summary>
+        /// 未保存バッジの表示を切り替える（設計 03 §5.2 の <c>DirtyChanged</c>）。
+        /// </summary>
+        public void SetDirty(bool isDirty)
+        {
+            EnsureBuilt();
+            if (_dirtyBadge == null) return;
+
+            _dirtyBadge.gameObject.SetActive(isDirty);
+            _dirtyBadge.text = isDirty ? "● 未保存" : string.Empty;
+        }
+
+        /// <summary>グリッド表示のトグル状態を UI 発火なしで設定する。</summary>
+        public void SetGridVisible(bool visible)
+        {
+            EnsureBuilt();
+            if (_gridToggle != null) _gridToggle.SetIsOnWithoutNotify(visible);
+        }
+
+        // ------------------------------------------------------------------
+        // 組み立て
+        // ------------------------------------------------------------------
+
+        /// <inheritdoc />
+        protected override void BuildUi()
+        {
+            SetCanvasSize(PanelWidth, PanelHeight);
+            EnsureUiCollider();
+
+            Image background = UiFactory.CreatePanel(Body, "Backdrop", UiFactory.PanelColor);
+            RectTransform bgRect = background.rectTransform;
+            bgRect.anchorMin = Vector2.zero;
+            bgRect.anchorMax = Vector2.one;
+            bgRect.offsetMin = Vector2.zero;
+            bgRect.offsetMax = Vector2.zero;
+
+            Text header = UiFactory.CreateText(Body, "Header", "[MROCKS] ツール", 24, TextAnchor.MiddleLeft);
+            PlaceTop(header.rectTransform, 6f, 34f);
+
+            _dirtyBadge = UiFactory.CreateText(
+                Body, "DirtyBadge", "● 未保存", 18, TextAnchor.MiddleRight, UiFactory.ErrorColor);
+            PlaceTop(_dirtyBadge.rectTransform, 6f, 34f);
+            _dirtyBadge.gameObject.SetActive(false);
+
+            const float buttonHeight = 52f;
+            const float gap = 10f;
+            float top = 52f;
+
+            // グリッド表示トグル。
+            _gridToggle = UiFactory.CreateToggle(Body, "GridToggle", "グリッド表示");
+            RectTransform toggleRect = _gridToggle.GetComponent<RectTransform>();
+            PlaceTop(toggleRect, top, buttonHeight, 24f, 24f);
+            _gridToggle.isOn = true;
+            _gridToggle.onValueChanged.AddListener(isOn => GridVisibilityChanged?.Invoke(isOn));
+
+            top += buttonHeight + gap;
+
+            Button reset = UiFactory.CreateButton(Body, "ResetOriginButton", "原点を再設定", 20);
+            PlaceTop(reset.GetComponent<RectTransform>(), top, buttonHeight, 24f, 24f);
+            reset.onClick.AddListener(() => OriginResetRequested?.Invoke());
+
+            top += buttonHeight + gap;
+
+            Button save = UiFactory.CreateButton(Body, "SaveButton", "保存", 22, UiFactory.SelectedColor);
+            PlaceTop(save.GetComponent<RectTransform>(), top, buttonHeight, 24f, 24f);
+            save.onClick.AddListener(() => SaveRequested?.Invoke());
+
+            top += buttonHeight + gap;
+
+            Button leave = UiFactory.CreateButton(Body, "LeaveButton", "編集モードを終了", 20);
+            PlaceTop(leave.GetComponent<RectTransform>(), top, buttonHeight, 24f, 24f);
+            leave.onClick.AddListener(() => LeaveRequested?.Invoke());
+
+            top += buttonHeight + gap;
+
+            Button quit = UiFactory.CreateButton(Body, "QuitButton", "終了", 20, UiFactory.ButtonColor);
+            PlaceTop(quit.GetComponent<RectTransform>(), top, buttonHeight, 24f, 24f);
+            quit.onClick.AddListener(() => QuitRequested?.Invoke());
+        }
+    }
+}
