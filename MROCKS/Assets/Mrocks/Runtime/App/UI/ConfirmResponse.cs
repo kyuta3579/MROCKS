@@ -61,36 +61,51 @@ namespace Mrocks.App.UI
     /// 「復元しない」は<b>ファイルを消す</b>ので、キャンセル（何もしない）と別物。</description></item>
     /// </list>
     /// </para>
+    /// <para>
+    /// <b>既定ラベル（fallback 節）も <c>_ =&gt;</c> も書かない（レビュー指摘 FIX-A）。</b>
+    /// 網羅していない <see cref="ConfirmReason"/> があると CS8509 でコンパイルが止まる。
+    /// 以前は既定ラベルがあり、理由を増やしてもコンパイルが通って
+    /// 「新しい理由の実行」が黙って保存 / 破棄に落ちた。これは B-1 の障害機序そのもの。
+    /// </para>
     /// </remarks>
     public static class ConfirmResponsePlanner
     {
         /// <summary>押されたボタンから状態機械への操作を決める。</summary>
+        /// <remarks>
+        /// <b>キャンセルは理由を問わず「何もせず閉じる」</b>ので先に返す。
+        /// 残りは理由 × ボタンの全組み合わせを明示する。
+        /// </remarks>
         public static ConfirmDecisionKind Resolve(ConfirmReason reason, ConfirmButton button)
         {
-            // キャンセルは理由を問わず「何もせず閉じる」。
             if (button == ConfirmButton.Cancel) return ConfirmDecisionKind.Cancel;
 
-            switch (reason)
+            // switch 式で全 ConfirmReason を明示する（既定ラベル無し）。
+            // CS8509（全値を扱っていない）は MROCKS.App の csc.rsp でエラーへ昇格してあるので、
+            // 理由を増やした瞬間にコンパイルが止まる（＝対応表の書き忘れが動き出さない。FIX-A）。
+            return reason switch
             {
-                case ConfirmReason.ResetOrigin:
-                    // 「実行」だけが承認。副ボタンは出ないが、出ても実行しない。
-                    return button == ConfirmButton.Primary
+                // 「実行」だけが承認。副ボタンは出ないが、出ても実行しない。
+                ConfirmReason.ResetOrigin =>
+                    button == ConfirmButton.Primary
                         ? ConfirmDecisionKind.ApproveResetOrigin
-                        : ConfirmDecisionKind.None;
+                        : ConfirmDecisionKind.None,
 
-                case ConfirmReason.RestoreAutosave:
-                    // 「復元する」/「復元しない」。どちらも意思表示なので Cancel にしない。
-                    return button == ConfirmButton.Primary
+                // 「復元する」/「復元しない」。どちらも意思表示なので Cancel にしない。
+                ConfirmReason.RestoreAutosave =>
+                    button == ConfirmButton.Primary
                         ? ConfirmDecisionKind.ApproveRestoreAutosave
-                        : ConfirmDecisionKind.DeclineRestoreAutosave;
+                        : ConfirmDecisionKind.DeclineRestoreAutosave,
 
-                case ConfirmReason.QuitApplication:
-                case ConfirmReason.LeaveWorldEditing:
-                default:
-                    return button == ConfirmButton.Primary
-                        ? ConfirmDecisionKind.SaveAndContinue
-                        : ConfirmDecisionKind.DiscardAndContinue;
-            }
+                // 保存 / 破棄に落ちるのはこの 2 つだけ。
+                ConfirmReason.QuitApplication => SaveOrDiscard(button),
+                ConfirmReason.LeaveWorldEditing => SaveOrDiscard(button)
+            };
         }
+
+        /// <summary>「保存して続行 / 保存せずに続行」の 2 択。</summary>
+        private static ConfirmDecisionKind SaveOrDiscard(ConfirmButton button)
+            => button == ConfirmButton.Primary
+                ? ConfirmDecisionKind.SaveAndContinue
+                : ConfirmDecisionKind.DiscardAndContinue;
     }
 }

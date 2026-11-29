@@ -18,6 +18,11 @@ namespace Mrocks.App.UI
     /// 状態機械の外にあるもの（ファイル書き込み・トースト）は <c>AppRoot</c> の責務。
     /// ここは「状態機械への操作」だけを行う。
     /// </para>
+    /// <para>
+    /// <b>既定ラベルを書かない（レビュー指摘 FIX-A）。</b><see cref="ConfirmDecisionKind"/> を
+    /// 増やしたら CS8509 でコンパイルが止まる。以前は既定ラベルがあり、新しい決定が
+    /// 黙って「キャンセル扱い」に落ちていた（B-1 と同種の無言の握り潰し）。
+    /// </para>
     /// </remarks>
     public static class ConfirmDecisionApplier
     {
@@ -36,43 +41,70 @@ namespace Mrocks.App.UI
 
             ConfirmDecisionKind kind = ConfirmResponsePlanner.Resolve(reason, button);
 
-            switch (kind)
-            {
-                case ConfirmDecisionKind.SaveAndContinue:
-                    machine.ResolveConfirm(save: true, discard: false);
-                    break;
-
-                case ConfirmDecisionKind.DiscardAndContinue:
-                    machine.ResolveConfirm(save: false, discard: true);
-                    break;
-
-                case ConfirmDecisionKind.ApproveResetOrigin:
-                    machine.ApproveResetOrigin();
-                    break;
-
-                case ConfirmDecisionKind.ApproveRestoreAutosave:
-                    machine.ApproveRestoreAutosave();
-                    break;
-
-                case ConfirmDecisionKind.DeclineRestoreAutosave:
-                    machine.DeclineRestoreAutosave();
-                    break;
-
-                case ConfirmDecisionKind.Cancel:
-                    machine.CancelConfirm();
-                    break;
-
-                case ConfirmDecisionKind.None:
-                default:
-                    // 不正な組み合わせでダイアログを開いたままにすると固まるので、必ず閉じる。
-                    UnityEngine.Debug.LogWarning(
-                        $"[MROCKS] 確認ダイアログの組み合わせが不正です: reason={reason} button={button}。" +
-                        "キャンセルとして閉じます。");
-                    machine.CancelConfirm();
-                    break;
-            }
+            Execute(machine, kind, reason, button);
 
             return kind;
+        }
+
+        /// <summary>決定を状態機械へ適用する。<b>網羅していないと CS8509 でコンパイルが止まる。</b></summary>
+        private static bool Execute(
+            AppStateMachine machine, ConfirmDecisionKind kind, ConfirmReason reason, ConfirmButton button)
+        {
+            return kind switch
+            {
+                ConfirmDecisionKind.SaveAndContinue => Resolve(machine, save: true, discard: false),
+                ConfirmDecisionKind.DiscardAndContinue => Resolve(machine, save: false, discard: true),
+                ConfirmDecisionKind.ApproveResetOrigin => ApproveResetOrigin(machine),
+                ConfirmDecisionKind.ApproveRestoreAutosave => ApproveRestoreAutosave(machine),
+                ConfirmDecisionKind.DeclineRestoreAutosave => DeclineRestoreAutosave(machine),
+                ConfirmDecisionKind.Cancel => Cancel(machine),
+                ConfirmDecisionKind.None => RejectInvalid(machine, reason, button)
+            };
+        }
+
+        private static bool Resolve(AppStateMachine machine, bool save, bool discard)
+        {
+            machine.ResolveConfirm(save, discard);
+            return true;
+        }
+
+        private static bool ApproveResetOrigin(AppStateMachine machine)
+        {
+            machine.ApproveResetOrigin();
+            return true;
+        }
+
+        private static bool ApproveRestoreAutosave(AppStateMachine machine)
+        {
+            machine.ApproveRestoreAutosave();
+            return true;
+        }
+
+        private static bool DeclineRestoreAutosave(AppStateMachine machine)
+        {
+            machine.DeclineRestoreAutosave();
+            return true;
+        }
+
+        private static bool Cancel(AppStateMachine machine)
+        {
+            machine.CancelConfirm();
+            return true;
+        }
+
+        /// <summary>
+        /// 対応表が <see cref="ConfirmDecisionKind.None"/> を返した（不正な組み合わせ）。
+        /// 通知せずに閉じると固まるので、警告を出して必ず閉じる。
+        /// </summary>
+        private static bool RejectInvalid(
+            AppStateMachine machine, ConfirmReason reason, ConfirmButton button)
+        {
+            UnityEngine.Debug.LogWarning(
+                $"[MROCKS] 確認ダイアログの組み合わせが不正です: reason={reason} button={button}。" +
+                "キャンセルとして閉じます。");
+
+            machine.CancelConfirm();
+            return false;
         }
     }
 }

@@ -749,9 +749,43 @@ namespace Mrocks.App.Bootstrap
             }
         }
 
+        /// <summary>
+        /// 「保存せずに終了」が確定した。メモリ上の変更を捨て、<b>そのワールドの復旧用オートセーブも消す</b>。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>なぜオートセーブも消すか（レビュー指摘 FIX-D）:</b>消さないと、
+        /// 「編集 → オートセーブが書かれる → 保存せずに終了 → 起動メニュー」の後で
+        /// <c>PromptRestoreAutosaveIfAny</c> が<b>いま破棄した変更</b>を
+        /// 「復元しますか？」と提示する。ユーザーは捨てたつもりなのに戻ってくる。
+        /// </para>
+        /// <para>
+        /// <b>消すのは「いま破棄したワールド」のオートセーブだけ。</b>他のワールドの
+        /// オートセーブを巻き添えにすると、別の作業中の内容が黙って失われる。
+        /// 対象は <see cref="WorldSession.World"/> の <c>Id</c> に限る（<see cref="WorldRepository.DeleteAutosave"/>）。
+        /// </para>
+        /// </remarks>
         private void OnDiscardApproved()
         {
+            string worldId = _session?.World?.Id;
+
             _session?.DiscardChanges();
+
+            // DiscardChanges は IsDirty を false にするので、以後の TryAutosave は書かない。
+            // したがって「消した直後に書き戻される」ことはない。
+            bool autosaveDeleted = AutosaveCleanup.TryDeleteForWorld(
+                worldId, _repository, out string autosaveError);
+
+            if (!autosaveDeleted)
+            {
+                Debug.LogWarning(
+                    $"[MROCKS] 破棄したワールドのオートセーブを削除できませんでした: " +
+                    $"id={worldId} {autosaveError}");
+            }
+            else if (!string.IsNullOrEmpty(worldId) && _repository != null)
+            {
+                Log($"破棄したワールドのオートセーブを削除しました: id={worldId}");
+            }
 
             if (_worldRenderer != null) _worldRenderer.Render(_session?.World);
             UpdateDirtyBadge();
@@ -893,7 +927,11 @@ namespace Mrocks.App.Bootstrap
 
         private void OnConfirmCancel()
         {
-            _stateMachine.CancelConfirm();
+            // 状態機械の操作は ConfirmDecisionApplier に一本化する（レビュー指摘 FIX-C）。
+            // ここで状態機械のキャンセルメソッドを直接叩くと、将来キャンセルに
+            // 理由依存の後処理を足したときこの経路だけが抜ける
+            // （B-1 と同じ「本番経路に穴」の作り方）。
+            ApplyConfirmDecision(ConfirmButton.Cancel);
         }
 
         // ------------------------------------------------------------------
