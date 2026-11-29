@@ -9,18 +9,20 @@ namespace Mrocks.App.World
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <see cref="LineRenderer"/> を線の本数ぶん置かない（82 個のレンダラーはモバイルで重い）。
+    /// <see cref="LineRenderer"/> を線の本数ぶん置かない（162 個のレンダラーはモバイルで重い）。
     /// 1 メッシュに全線を結合し、<c>MeshFilter</c> + <c>MeshRenderer</c> で 1 ドローコールにする。
+    /// 主線と補助線で 2 メッシュ・2 ドローコールになるが、それでも 162 個より遥かに軽い。
     /// </para>
     /// <para>
-    /// <b>既定は <see cref="MeshTopology.Lines"/>（1px 固定）。</b>0.25m 刻みで 82 本になると
-    /// 遠方が密集して見える可能性があるため、代替として<b>細い板ポリゴン（三角形）</b>で描く
-    /// <see cref="CreateRibbon"/> を用意してある（<see cref="GridLineRenderer"/>
-    /// の <c>_useRibbonLines</c>）。切り替えは実機判断・既定は Lines。
+    /// <b>2026-11-30 から既定は <see cref="CreateRibbon"/>（板ポリゴン）。</b>
+    /// <see cref="MeshTopology.Lines"/> は 1px 固定で、±10m まで広げると 0.25m 間隔が
+    /// 遠方で潰れてモアレになる（`findings.md` §23）。<see cref="Create"/> は
+    /// 比較・検証用に残してある。
     /// </para>
     /// <para>
-    /// <b>板ポリゴンでも Y は 0 のまま</b>（幅は水平面内で振る）。床のみのグリッドなので、
-    /// 板を立てると床から浮いて見える。
+    /// <b>板は水平（幅は XZ 平面内で振る）で、<c>Y = lift</c> に置く。</b>
+    /// 床（<c>Y = 0</c>）と同じ平面だと Z ファイティングでちらつくため、
+    /// <see cref="GridSpec.DisplayLineLiftMeters"/>（1mm）だけ浮かせる。
     /// </para>
     /// </remarks>
     public static class GridMeshBuilder
@@ -54,7 +56,7 @@ namespace Mrocks.App.World
             var mesh = new Mesh
             {
                 name = meshName,
-                // 82 本（頂点 164 個）なので 16bit で足りるが、範囲を広げても破綻しないよう明示する。
+                // 162 本（頂点 324 個）なので 16bit で足りるが、範囲を広げても破綻しないよう明示する。
                 indexFormat = vertices.Count > ushort.MaxValue
                     ? UnityEngine.Rendering.IndexFormat.UInt32
                     : UnityEngine.Rendering.IndexFormat.UInt16,
@@ -69,25 +71,34 @@ namespace Mrocks.App.World
         }
 
         /// <summary>
-        /// 線分を「幅を持つ板ポリゴン」として 1 メッシュにまとめる（<see cref="MeshTopology.Lines"/> の
-        /// 代替）。1 本 = 2 三角形（頂点 4 個）。
+        /// 線分を「幅を持つ板ポリゴン」として 1 メッシュにまとめる（<b>グリッドの既定方式</b>）。
+        /// 1 本 = 2 三角形（頂点 4 個）。
         /// </summary>
-        /// <param name="segments">始点・終点の並び（<see cref="GridLineSpec.BuildSegments"/> の出力）。</param>
-        /// <param name="widthMeters">板の幅（m）。<see cref="GridSpec.DisplayLineWidthMeters"/> を渡す。</param>
+        /// <param name="segments">始点・終点の並び（<see cref="GridLineSpec.BuildMajorSegments"/> 等の出力）。</param>
+        /// <param name="widthMeters">
+        /// 板の幅（m）。主線は <see cref="GridSpec.DisplayMajorLineWidthMeters"/>、
+        /// 補助線は <see cref="GridSpec.DisplayLineWidthMeters"/> を渡す。
+        /// </param>
         /// <param name="meshName">メッシュ名（デバッグ用）。</param>
+        /// <param name="liftMeters">
+        /// 床から浮かせる高さ（m）。既定は <see cref="GridSpec.DisplayLineLiftMeters"/>（1mm）。
+        /// <b>0 にすると床と Z ファイティングしてちらつく。</b>
+        /// </param>
         /// <remarks>
-        /// 幅は<b>水平面内で線に直交する方向</b>へ振る（床のグリッドなので Y は 0 のまま）。
+        /// 幅は<b>水平面内で線に直交する方向</b>へ振る（床のグリッドなので板は常に水平）。
         /// 線が真上から見て縦でも横でも同じ幅になる。
         /// </remarks>
         public static Mesh CreateRibbon(
             IReadOnlyList<Vector3> segments,
             float widthMeters,
-            string meshName = "MROCKS/GridRibbons")
+            string meshName = "MROCKS/GridRibbons",
+            float liftMeters = GridSpec.DisplayLineLiftMeters)
         {
             var vertices = new List<Vector3>();
             var indices = new List<int>();
             var bounds = new Bounds();
             float halfWidth = Mathf.Max(0f, widthMeters) * 0.5f;
+            float lift = liftMeters;
 
             if (segments != null)
             {
@@ -102,6 +113,10 @@ namespace Mrocks.App.World
                     Vector3 side = flat.sqrMagnitude > 1e-8f
                         ? new Vector3(-flat.z, 0f, flat.x).normalized * halfWidth
                         : Vector3.zero;
+
+                    // Z ファイティング回避のため床からわずかに浮かせる。
+                    a.y += lift;
+                    b.y += lift;
 
                     int baseIndex = vertices.Count;
                     vertices.Add(a - side);

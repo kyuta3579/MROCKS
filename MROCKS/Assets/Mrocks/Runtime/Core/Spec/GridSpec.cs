@@ -28,14 +28,25 @@ namespace Mrocks.Core.Spec
         public const float DisplayLineStepMeters = 0.25f;
 
         /// <summary>
-        /// グリッド表示の範囲（原点基準）。X/Z は ±5.0m = ±20 ステップ（0.25m 刻み）。
+        /// グリッド表示の範囲（原点基準）。X/Z は ±10.0m = ±40 ステップ（0.25m 刻み）。
         /// </summary>
         /// <remarks>
+        /// <para>
         /// 「ステップ」は <see cref="DisplayLineStepMeters"/> の個数。旧名はセル基準（0.5m）の
         /// 個数と紛らわしかったので改名した（旧名の識別子は残さない）。
+        /// </para>
+        /// <para>
+        /// <b>±5.0m（20 ステップ）から ±10.0m（40 ステップ）へ広げた</b>（2026-11-30・
+        /// <c>findings.md</c> §23）。実機ログでユーザーが原点から 65m 離れた地点を指して配置しており、
+        /// ±5m では操作位置からグリッドが遥か遠方になって「狭い」と感じていた。
+        /// </para>
+        /// <para>
+        /// <b>範囲はここ 1 か所だけで定義する。</b>線の本数は <c>GridLineSpec</c> が
+        /// この定数から算出する（リテラルを散らさない）。
+        /// </para>
         /// </remarks>
-        public const int DisplayHalfStepsX = 20;   // ±5.0m
-        public const int DisplayHalfStepsZ = 20;   // ±5.0m
+        public const int DisplayHalfStepsX = 40;   // ±10.0m
+        public const int DisplayHalfStepsZ = 40;   // ±10.0m
 
         /// <summary>
         /// 高さ方向の表示範囲（0..6 セル = 0..3.0m）。
@@ -47,10 +58,38 @@ namespace Mrocks.Core.Spec
         public const int DisplayCellsY = 6;        // 0..3.0m（線は 7 本）
 
         /// <summary>
-        /// 板ポリゴンで線を描くときの幅（m）。<c>GridMeshBuilder</c> の代替経路だけが使う
-        /// （既定は <c>MeshTopology.Lines</c> の 1px 線）。
+        /// 板ポリゴンで線を描くときの<b>補助線</b>の幅（m）。2.5mm。
         /// </summary>
-        public const float DisplayLineWidthMeters = 0.005f;
+        /// <remarks>
+        /// <para>
+        /// <b>2026-11-30 から板ポリゴンが既定。</b><see cref="MeshTopology.Lines"/> は
+        /// 1px 固定で、±10m まで広げると 0.25m 間隔が遠方で潰れてモアレになる
+        /// （<c>findings.md</c> §23）。幅を持つ板なら距離に依らず一定の見え方になる。
+        /// </para>
+        /// <para>
+        /// <b>補助線（0.25m の位置のうち 0.5m の倍数でない線）は細く</b>、
+        /// <see cref="DisplayMajorLineWidthMeters"/> の主線と太さで区別する。
+        /// </para>
+        /// </remarks>
+        public const float DisplayLineWidthMeters = 0.0025f;
+
+        /// <summary>
+        /// 主線（<see cref="CellSizeMeters"/> = 0.5m の倍数の位置）の板の幅（m）。6mm。
+        /// </summary>
+        /// <remarks>
+        /// 補助線（2.5mm）の 2.4 倍。「ブロックを置ける単位は 0.5m だ」と一目で読めるようにする。
+        /// <b>実機で見て調整する前提の値</b>なので、ここ 1 か所だけに置く。
+        /// </remarks>
+        public const float DisplayMajorLineWidthMeters = 0.006f;
+
+        /// <summary>
+        /// 板ポリゴンを床から浮かせる高さ（m）。1mm。
+        /// </summary>
+        /// <remarks>
+        /// 床（<c>Y = 0</c>）と同じ平面に板を置くと Z ファイティングでちらつく。
+        /// 1mm は 0.25m 刻みの 1/250 なので、見た目の位置ずれとしては認識できない。
+        /// </remarks>
+        public const float DisplayLineLiftMeters = 0.001f;
 
         /// <summary>永続化フォーマットのセルサイズ。仕様変更の検出に使う。</summary>
         public const int CellSizeMillimeters = 500;

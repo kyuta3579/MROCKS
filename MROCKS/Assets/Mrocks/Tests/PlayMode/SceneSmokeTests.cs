@@ -436,15 +436,16 @@ namespace Mrocks.Tests.PlayMode
         }
 
         /// <summary>
-        /// グリッドは床のみ（縦面なし）で、±5m に広がること。ユーザー決定 2026-11-29。
+        /// グリッドは床のみ（縦面なし）で、±10m に広がること。ユーザー決定 2026-11-29/30。
         /// </summary>
         /// <remarks>
-        /// <b>実機指摘の回帰（`findings.md` §19.1）。</b>旧実装は縦面 2 枚（高さ 3m）が
+        /// <b>実機指摘の回帰（`findings.md` §19.1 / §23）。</b>旧実装は縦面 2 枚（高さ 3m）が
         /// ユーザーの目の前と真横を横切っていて「グリッドが小さい」と見えていた。
-        /// メッシュの bounds で<b>高さ 0・広さ 10m</b> を固定する。
+        /// さらに ±5m では実際の操作位置から遠すぎたため ±10m へ広げた。
+        /// メッシュの bounds で<b>高さ 0・広さ 20m</b> を固定する。
         /// </remarks>
         [UnityTest]
-        public IEnumerator GridRoot_Mesh_IsFloorOnlyAndTenMetersWide()
+        public IEnumerator GridRoot_Mesh_IsFloorOnlyAndTwentyMetersWide()
         {
             var grid = Object.FindAnyObjectByType<Mrocks.App.World.GridLineRenderer>(
                 FindObjectsInactive.Include);
@@ -454,7 +455,7 @@ namespace Mrocks.Tests.PlayMode
             for (int i = 0; i < 10; i++) yield return null;
 
             Assert.That(grid.LineCount, Is.EqualTo(Mrocks.App.World.GridLineSpec.TotalLineCount));
-            Assert.That(grid.LineCount, Is.EqualTo(82), "±5m を 0.25m 刻みで 41 本 × 2 方向");
+            Assert.That(grid.LineCount, Is.EqualTo(162), "±10m を 0.25m 刻みで 81 本 × 2 方向");
 
             var filter = grid.GetComponent<MeshFilter>();
             Assert.That(filter, Is.Not.Null);
@@ -462,15 +463,18 @@ namespace Mrocks.Tests.PlayMode
 
             Bounds bounds = filter.sharedMesh.bounds;
 
-            Assert.That(bounds.size.y, Is.EqualTo(0f).Within(1e-4f),
-                $"グリッドに高さがある（縦面が残っている）: {bounds.size}");
-            Assert.That(bounds.size.x, Is.EqualTo(10f).Within(1e-3f), $"bounds.x = {bounds.size.x}");
-            Assert.That(bounds.size.z, Is.EqualTo(10f).Within(1e-3f), $"bounds.z = {bounds.size.z}");
+            // 主線（0.5m の倍数）だけでも ±10m の範囲を覆う。
+            Assert.That(bounds.size.x, Is.EqualTo(20f).Within(1e-2f), $"bounds.x = {bounds.size.x}");
+            Assert.That(bounds.size.z, Is.EqualTo(20f).Within(1e-2f), $"bounds.z = {bounds.size.z}");
 
-            // 全頂点が Y = 0 にあること（bounds だけでなく実データで確認）。
+            // 板ポリゴンは床から 1mm 浮く（Z ファイティング回避）。高さはそれだけ。
+            Assert.That(bounds.size.y, Is.EqualTo(0f).Within(1e-2f),
+                $"グリッドに高さがある（縦面が残っている）: {bounds.size}");
+
+            // 全頂点がほぼ床上にあること（bounds だけでなく実データで確認）。
             foreach (Vector3 v in filter.sharedMesh.vertices)
             {
-                Assert.That(v.y, Is.EqualTo(0f).Within(1e-4f), $"Y が 0 でない頂点: {v}");
+                Assert.That(v.y, Is.EqualTo(0f).Within(1e-2f), $"Y が床から離れている頂点: {v}");
             }
         }
     }

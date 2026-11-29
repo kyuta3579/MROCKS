@@ -516,6 +516,7 @@ GameObject:
   serializedVersion: 6
   m_Component:
   - component: {fileID: 315384246}
+  - component: {fileID: 315384247}
   m_Layer: 0
   m_Name: MrocksRoot
   m_TagString: Untagged
@@ -545,6 +546,20 @@ Transform:
   - {fileID: 1721285255}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &315384247
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 315384245}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6e38a2e070ce641ecad15b67aaca4cd5, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: MROCKS.App::Mrocks.App.Interaction.DeleteHighlightVisual
+  _placement: {fileID: 139159781}
+  _router: {fileID: 2124173905}
 --- !u!114 &332748648 stripped
 MonoBehaviour:
   m_CorrespondingSourceObject: {fileID: 6267690530596161800, guid: 0a7d2469f24041c4284c66706f84c45e, type: 3}
@@ -1293,7 +1308,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: ee170b418aeb5457486afff2a78861d3, type: 3}
   m_Name: 
   m_EditorClassIdentifier: MROCKS.App::Mrocks.App.World.GridLineRenderer
-  _useRibbonLines: 0
+  _useLineTopology: 0
+  _majorAlpha: 0.55
+  _minorAlpha: 0.12
 --- !u!23 &1284056445
 MeshRenderer:
   m_ObjectHideFlags: 0
