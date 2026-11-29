@@ -62,3 +62,7 @@ sysinfo.txt
 .dirstamp
 mono_crash.*
 tmpinst-dir.stamp
+
+# Meta XR SDK がビルド時に生成する Input Action バインディング
+/RuntimeActionBindings.json
+/Assets/StreamingAssets/RuntimeActionBindings.json

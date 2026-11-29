@@ -3,12 +3,54 @@ namespace Mrocks.Core.Spec
     /// <summary>グリッドの寸法と表示範囲。設計 02 §1.1。</summary>
     public static class GridSpec
     {
+        /// <summary>
+        /// ブロックを置ける最小単位（m）。<b>配置・スナップ・保存はすべてこの刻み</b>。
+        /// </summary>
+        /// <remarks>
+        /// <see cref="DisplayLineStepMeters"/> とは<b>別物</b>。あちらは「目安の線」の間隔で、
+        /// こちらは「ブロックの置き場所」の刻み。混同すると 0.25m のブロックを作ってしまう。
+        /// </remarks>
         public const float CellSizeMeters = BlockSpec.CellSizeMeters;
 
-        /// <summary>グリッド表示の範囲（原点セル基準）。X/Z は ±10 セル、Y は 0..6 セル。</summary>
-        public const int DisplayHalfCellsX = 10;   // ±5.0m
-        public const int DisplayHalfCellsZ = 10;   // ±5.0m
+        /// <summary>
+        /// グリッド<b>線</b>の間隔（m）。<see cref="CellSizeMeters"/> の半分（0.25m）。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// 0.5m 刻みだけだと足下 30cm に線が 1 本も入らず「グリッドが小さい」と感じるため、
+        /// 目安の線だけ細かくする（ユーザー決定 2026-11-29）。<b>配置単位は変えない。</b>
+        /// </para>
+        /// <para>
+        /// 0.5m の線を 0.25m の線より明るく描き分けると配置単位が読みやすいが、
+        /// MVP では 1 色・1 太さで描く（設計 04 T7）。
+        /// </para>
+        /// </remarks>
+        public const float DisplayLineStepMeters = 0.25f;
+
+        /// <summary>
+        /// グリッド表示の範囲（原点基準）。X/Z は ±5.0m = ±20 ステップ（0.25m 刻み）。
+        /// </summary>
+        /// <remarks>
+        /// 「ステップ」は <see cref="DisplayLineStepMeters"/> の個数。旧名はセル基準（0.5m）の
+        /// 個数と紛らわしかったので改名した（旧名の識別子は残さない）。
+        /// </remarks>
+        public const int DisplayHalfStepsX = 20;   // ±5.0m
+        public const int DisplayHalfStepsZ = 20;   // ±5.0m
+
+        /// <summary>
+        /// 高さ方向の表示範囲（0..6 セル = 0..3.0m）。
+        /// </summary>
+        /// <remarks>
+        /// <b>現在未使用。</b>縦面を廃止してグリッドは床のみになったため、この値を使う描画は無い。
+        /// 高さ方向の目安（壁など）を将来戻すときのために残してある。
+        /// </remarks>
         public const int DisplayCellsY = 6;        // 0..3.0m（線は 7 本）
+
+        /// <summary>
+        /// 板ポリゴンで線を描くときの幅（m）。<c>GridMeshBuilder</c> の代替経路だけが使う
+        /// （既定は <c>MeshTopology.Lines</c> の 1px 線）。
+        /// </summary>
+        public const float DisplayLineWidthMeters = 0.005f;
 
         /// <summary>永続化フォーマットのセルサイズ。仕様変更の検出に使う。</summary>
         public const int CellSizeMillimeters = 500;

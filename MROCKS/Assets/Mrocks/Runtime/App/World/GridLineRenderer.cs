@@ -1,16 +1,27 @@
 namespace Mrocks.App.World
 {
     using UnityEngine;
+    using System.Collections.Generic;
     using Mrocks.Core.Grid;
 
     /// <summary>
-    /// 0.5m グリッド線（床 1 枚 + 縦面 2 枚 = 98 本）を 1 ドローコールで描く。設計 04 T7。
+    /// 0.25m グリッド線（床のみ = 82 本）を 1 ドローコールで描く。設計 04 T7。
     /// </summary>
     /// <remarks>
     /// <para>
     /// 線分の定義は <see cref="GridLineSpec"/>、メッシュ生成は <see cref="GridMeshBuilder"/> に分離してある。
     /// このコンポーネントは「Transform を <see cref="GridFrame"/> に合わせる」「メッシュを 1 度だけ作る」
     /// 「ON/OFF は <c>SetActive</c>」だけを行う。
+    /// </para>
+    /// <para>
+    /// <b>縦面は無い</b>（ユーザー決定 2026-11-29・`findings.md` §19.1）。原点が足下なので
+    /// <c>Z=0</c> / <c>X=0</c> の縦面が視界を壁のように塞いでいた。床のみにすると広がりが見える。
+    /// </para>
+    /// <para>
+    /// <b>線の太さ:</b>既定は <see cref="MeshTopology.Lines"/>（1px 固定）。
+    /// 0.25m 刻みで 82 本になると遠方が密集する可能性があるので、
+    /// <see cref="_useRibbonLines"/> を ON にすると細い板ポリゴン（幅
+    /// <c>GridSpec.DisplayLineWidthMeters</c> = 5mm）で描く。どちらが良いかは実機判断。
     /// </para>
     /// <para>
     /// <b><see cref="SetVisible"/> でメッシュを再生成しない。</b>OFF/ON を頻繁に切り替える UI があるため、
@@ -34,11 +45,15 @@ namespace Mrocks.App.World
         /// </summary>
         private const string LineColorProperty = "_BaseColor";
 
+        [SerializeField, Tooltip("1px 線ではなく 5mm 幅の板ポリゴンで描く（実機で視認性を比べる用）")]
+        private bool _useRibbonLines;
+
         private MeshFilter _meshFilter;
         private MeshRenderer _meshRenderer;
         private Mesh _mesh;
         private Material _material;
         private GridFrame _frame;
+        private int _lineCount;
 
         /// <summary>現在のグリッド線が従っている座標系。</summary>
         public GridFrame Frame => _frame;
@@ -47,7 +62,10 @@ namespace Mrocks.App.World
         public int BuildCount { get; private set; }
 
         /// <summary>描画中の線の本数（テスト・診断用）。</summary>
-        public int LineCount => _mesh != null ? (int)(_mesh.GetIndexCount(0) / 2) : 0;
+        public int LineCount => _lineCount;
+
+        /// <summary>板ポリゴンで描いているか（診断用）。</summary>
+        public bool UsesRibbonLines => _useRibbonLines;
 
         private void Awake()
         {
@@ -63,6 +81,10 @@ namespace Mrocks.App.World
         /// <summary>
         /// 座標系に合わせて再生成する。原点が動いた場合（原点再設定）と yaw が変わった場合に呼ぶ。
         /// </summary>
+        /// <remarks>
+        /// <b>メッシュは 1 度しか作らない。</b>線分はフレームローカル座標なので、原点と yaw は
+        /// Transform で表現でき、作り直しが要らない。
+        /// </remarks>
         public void Rebuild(GridFrame frame)
         {
             EnsureComponents();
@@ -73,7 +95,9 @@ namespace Mrocks.App.World
 
             if (_mesh == null)
             {
-                _mesh = GridMeshBuilder.Create(GridLineSpec.BuildSegments());
+                var segments = GridLineSpec.BuildSegments();
+                _mesh = BuildMesh(segments);
+                _lineCount = segments.Count / 2;
                 _meshFilter.sharedMesh = _mesh;
                 BuildCount++;
             }
@@ -115,6 +139,13 @@ namespace Mrocks.App.World
         {
             if (_meshFilter == null) _meshFilter = GetComponent<MeshFilter>();
             if (_meshRenderer == null) _meshRenderer = GetComponent<MeshRenderer>();
+        }
+
+        private Mesh BuildMesh(List<Vector3> segments)
+        {
+            if (!_useRibbonLines) return GridMeshBuilder.Create(segments);
+
+            return GridMeshBuilder.CreateRibbon(segments, Mrocks.Core.Spec.GridSpec.DisplayLineWidthMeters);
         }
 
         private void EnsureMaterial()

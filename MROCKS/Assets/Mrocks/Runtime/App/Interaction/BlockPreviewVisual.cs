@@ -18,18 +18,25 @@ namespace Mrocks.App.Interaction
     /// <item>
     /// <term>持ち手プレビュー</term>
     /// <description>
-    /// <c>rayOrigin + forward * 0.30m</c>、α 0.5。レイがグリッドを指していなくても出す
-    /// （「右手にブロックがある」状態を常に保つ）。
+    /// <c>rayOrigin + forward * 0.30m</c>、<c>ScaleFor(size) * </c><see cref="HandPreviewScale"/>
+    /// （= 原寸の 1/10）、本体 α 0.5 + 発光する輪郭。
+    /// レイがグリッドを指していなくても出す（「右手にブロックがある」状態を常に保つ）。
     /// </description>
     /// </item>
     /// <item>
     /// <term>配置プレビュー</term>
     /// <description>
-    /// <c>Frame.CellCenterToWorld(snapCell, size)</c>、α 0.35 + わずかに大きい輪郭。
-    /// グリッド上を指したときだけ出す。
+    /// <c>Frame.CellCenterToWorld(snapCell, size)</c>。<b>原寸</b>で、
+    /// <b>本体はパレットで設定した透明度そのまま</b>（<c>spec.Alpha01</c>）。
+    /// 輪郭は 1.04 倍で発光させ、「プレビューであること」を示す。
     /// </description>
     /// </item>
     /// </list>
+    /// <para>
+    /// <b>どちらのプレビューにも発光する輪郭を重ねる。</b>本体が不透明（透明度 100%）でも
+    /// 輪郭が見えるので「これはプレビューだ」と分かる。輪郭の色は元の色から作るため、
+    /// 何色のブロックを選んでいるかは保たれる（<see cref="BlockAppearanceResolver.ResolvePreviewOutline"/>）。
+    /// </para>
     /// <para>
     /// どちらか一方でも「右手にブロックがある」と分かることが要件。したがって
     /// <see cref="Hide"/> は「レイが使えない / UI 上のとき」だけ呼ぶ。
@@ -48,14 +55,39 @@ namespace Mrocks.App.Interaction
         /// <summary>持ち手プレビューを置く距離（m）。設計 03 §1.7。</summary>
         public const float HandOffsetMeters = 0.30f;
 
-        /// <summary>持ち手プレビューの透明度。設計 03 §1.7。</summary>
+        /// <summary>
+        /// 持ち手プレビューのスケール倍率（原寸の 1/10）。ユーザー決定 2026-11-29。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>原寸だと 3.0m のブロックが手元（眼前 30cm）を塞ぎ、何も見えなくなる。</b>
+        /// 比率を保ったまま 1/10 に縮小し、選択中の寸法が分かるようにする。
+        /// </para>
+        /// <para>
+        /// 0.5m のブロックは 5cm になるが、これは<b>ユーザー承認済みの仕様</b>。
+        /// 配置プレビューが原寸なので、実際の大きさはそちらで確認できる。
+        /// </para>
+        /// <para>
+        /// <b>ここ 1 か所だけで定義する。</b>テストもこの定数を参照する。
+        /// </para>
+        /// </remarks>
+        public const float HandPreviewScale = 0.1f;
+
+        /// <summary>持ち手プレビュー本体の透明度。設計 03 §1.7。</summary>
         public const float HandAlpha = 0.5f;
 
-        /// <summary>配置プレビューの透明度。設計 03 §1.7。</summary>
-        public const float PlacementAlpha = 0.35f;
-
-        /// <summary>配置プレビューの輪郭を本体より少しだけ大きくする倍率。</summary>
+        /// <summary>プレビューの輪郭を本体より少しだけ大きくする倍率。</summary>
         public const float PlacementOutlineScale = 1.04f;
+
+        /// <summary>
+        /// 持ち手プレビューの輪郭の最小太さ（m）。
+        /// </summary>
+        /// <remarks>
+        /// 持ち手プレビューは原寸の 1/10 なので、0.5m のブロックは 5cm になる。
+        /// <see cref="PlacementOutlineScale"/>（1.04 倍）だけだと輪郭の帯は 1mm = 1 ピクセル未満で
+        /// 見えなくなる。小さなブロックでも「輪郭が出ている」と分かるよう最低 3mm を確保する。
+        /// </remarks>
+        public const float HandOutlineMinBandMeters = 0.003f;
 
         [SerializeField, Tooltip("1m Cube のプレハブ。未設定なら実行時に立方体を作る")]
         private GameObject _cubePrefab;
@@ -64,20 +96,28 @@ namespace Mrocks.App.Interaction
         private bool _showHandPreview = true;
 
         private BlockView _handView;
+        private BlockView _handOutline;
         private BlockView _placementView;
+        private BlockView _placementOutline;
         private BlockViewPool _pool;
 
-        /// <summary>持ち手プレビューが出ているか。</summary>
+        /// <summary>持ち手プレビュー（本体）が出ているか。</summary>
         public bool IsHandVisible => _handView != null && _handView.gameObject.activeSelf;
 
-        /// <summary>配置プレビューが出ているか。</summary>
+        /// <summary>配置プレビュー（本体）が出ているか。</summary>
         public bool IsPlacementVisible => _placementView != null && _placementView.gameObject.activeSelf;
 
-        /// <summary>持ち手プレビューの Transform（テスト・診断用）。</summary>
+        /// <summary>持ち手プレビューの Transform（テスト・診断用）。<b>本体</b>を返す。</summary>
         public Transform HandPreview => _handView != null ? _handView.transform : null;
 
-        /// <summary>配置プレビューの Transform（テスト・診断用）。</summary>
+        /// <summary>配置プレビューの Transform（テスト・診断用）。<b>本体</b>を返す。</summary>
         public Transform PlacementPreview => _placementView != null ? _placementView.transform : null;
+
+        /// <summary>配置プレビューの輪郭（発光）の Transform（テスト・診断用）。</summary>
+        public Transform PlacementOutline => _placementOutline != null ? _placementOutline.transform : null;
+
+        /// <summary>持ち手プレビューの輪郭（発光）の Transform（テスト・診断用）。</summary>
+        public Transform HandOutline => _handOutline != null ? _handOutline.transform : null;
 
         private void Awake()
         {
@@ -89,7 +129,9 @@ namespace Mrocks.App.Interaction
         {
             _pool = null;
             _handView = null;
+            _handOutline = null;
             _placementView = null;
+            _placementOutline = null;
         }
 
         // ------------------------------------------------------------------
@@ -174,7 +216,9 @@ namespace Mrocks.App.Interaction
         public void Hide()
         {
             SetActiveSafe(_handView, false);
+            SetActiveSafe(_handOutline, false);
             SetActiveSafe(_placementView, false);
+            SetActiveSafe(_placementOutline, false);
         }
 
         // ------------------------------------------------------------------
@@ -189,19 +233,18 @@ namespace Mrocks.App.Interaction
                 Layer = MrocksLayers.PreviewIndex
             };
 
-            if (_handView == null)
-            {
-                _handView = _pool.Rent();
-                _handView.name = "HandPreview";
-                _handView.SourceIndex = -2;
-            }
+            _handView ??= RentPreview("HandPreview", -2);
+            _handOutline ??= RentPreview("HandPreviewOutline", -3);
+            _placementView ??= RentPreview("PlacementPreview", -1);
+            _placementOutline ??= RentPreview("PlacementPreviewOutline", -4);
+        }
 
-            if (_placementView == null)
-            {
-                _placementView = _pool.Rent();
-                _placementView.name = "PlacementPreview";
-                _placementView.SourceIndex = -1;
-            }
+        private BlockView RentPreview(string name, int sourceIndex)
+        {
+            BlockView view = _pool.Rent();
+            view.name = name;
+            view.SourceIndex = sourceIndex;
+            return view;
         }
 
         private void ShowHand(Ray ray, BlockData spec)
@@ -209,17 +252,22 @@ namespace Mrocks.App.Interaction
             if (!_showHandPreview || _handView == null)
             {
                 SetActiveSafe(_handView, false);
+                SetActiveSafe(_handOutline, false);
                 return;
             }
 
             Transform t = _handView.transform;
             t.position = ray.origin + ray.direction * HandOffsetMeters;
             t.rotation = Quaternion.identity;
-            t.localScale = GridFrame.ScaleFor(spec.SizeCells);
+            t.localScale = GridFrame.ScaleFor(spec.SizeCells) * HandPreviewScale;
 
+            // 本体は設計 03 §1.7 の α 0.5。原寸の 1/10 なので、5cm の箱でも
+            // 輪郭（発光）で「どこに何の色のブロックがあるか」が分かるようにする。
             _pool.ApplyAppearance(_handView, spec.Color, HandAlpha);
-
             SetActiveSafe(_handView, true);
+
+            Vector3 outlineScale = OutlineScaleFor(t.localScale);
+            ShowOutline(_handOutline, t.position, t.rotation, outlineScale, spec);
         }
 
         private void ShowPlacement(GridFrame frame, BlockData spec, bool showPlacement, Int3 placementCell)
@@ -227,17 +275,75 @@ namespace Mrocks.App.Interaction
             if (!showPlacement || _placementView == null || spec == null)
             {
                 SetActiveSafe(_placementView, false);
+                SetActiveSafe(_placementOutline, false);
                 return;
             }
 
             Transform t = _placementView.transform;
             t.position = frame.CellCenterToWorld(placementCell, spec.SizeCells);
             t.rotation = Quaternion.Euler(0f, frame.YawDegrees, 0f);
-            t.localScale = GridFrame.ScaleFor(spec.SizeCells) * PlacementOutlineScale;
+            t.localScale = GridFrame.ScaleFor(spec.SizeCells);
 
-            _pool.ApplyAppearance(_placementView, spec.Color, PlacementAlpha);
-
+            // 本体は設定された透明度そのまま（ユーザー決定 2026-11-29）。
+            // 透明度 100% なら「本番と同じ見た目」で確認できる。0% なら Resolver が
+            // 輪郭のみ（TransparentOutline）へ倒す。
+            _pool.ApplyAppearance(_placementView, spec.Color, spec.Alpha01);
             SetActiveSafe(_placementView, true);
+
+            Vector3 outlineScale = OutlineScaleFor(t.localScale);
+            ShowOutline(_placementOutline, t.position, t.rotation, outlineScale, spec);
+        }
+
+        /// <summary>
+        /// 輪郭のスケールを決める。<see cref="PlacementOutlineScale"/> 倍したときの帯が
+        /// <see cref="HandOutlineMinBandMeters"/> より細ければ、帯が最低幅になるまで広げる。
+        /// </summary>
+        /// <remarks>
+        /// 帯の太さは片側 <c>(scale - 1) / 2 * 辺</c>。5cm の箱を 1.04 倍すると 1mm しか出ないので、
+        /// 小さいブロックでは倍率を上げる（例: 5cm・3mm なら 1.12 倍）。
+        /// </remarks>
+        private static Vector3 OutlineScaleFor(Vector3 bodyScale)
+        {
+            float minSide = Mathf.Min(bodyScale.x, Mathf.Min(bodyScale.y, bodyScale.z));
+            if (minSide <= 0f) return bodyScale * PlacementOutlineScale;
+
+            // 1.04 倍で足りる太さ（片側）か。
+            float band = (PlacementOutlineScale - 1f) * 0.5f * minSide;
+            if (band >= HandOutlineMinBandMeters) return bodyScale * PlacementOutlineScale;
+
+            float required = 1f + 2f * HandOutlineMinBandMeters / minSide;
+            return bodyScale * required;
+        }
+
+        /// <summary>輪郭（発光）を、渡された<b>輪郭スケール</b>で重ねる。</summary>
+        /// <param name="outline">輪郭のビュー。</param>
+        /// <param name="position">本体と同じ位置。</param>
+        /// <param name="rotation">本体と同じ回転。</param>
+        /// <param name="outlineScale">
+        /// <b>輪郭の最終スケール</b>（<see cref="OutlineScaleFor"/> の戻り値）。
+        /// ここでさらに倍率を掛けない（二重に掛けると 1.04 * 1.04 になる）。
+        /// </param>
+        /// <param name="spec">色の取得元。</param>
+        private void ShowOutline(
+            BlockView outline,
+            Vector3 position,
+            Quaternion rotation,
+            Vector3 outlineScale,
+            BlockData spec)
+        {
+            if (outline == null)
+            {
+                return;
+            }
+
+            Transform o = outline.transform;
+            o.position = position;
+            o.rotation = rotation;
+            o.localScale = outlineScale;
+
+            // 発光色は元の色から作る（固定の白にすると「何色のブロックか」が分からなくなる）。
+            _pool.ApplyAppearance(outline, BlockAppearanceResolver.ResolvePreviewOutline(spec.Color));
+            SetActiveSafe(outline, true);
         }
 
         private static void SetActiveSafe(BlockView view, bool active)

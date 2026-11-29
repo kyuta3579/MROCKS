@@ -83,14 +83,246 @@ namespace Mrocks.Tests.EditMode
                 "Frame.CellCenterToWorld(snapCell, size)");
         }
 
-        /// <summary>配置プレビューは持ち手より薄い（α 0.35 vs 0.5・設計 03 §1.7）。</summary>
+        /// <summary>
+        /// 持ち手プレビューは<b>原寸の 1/10</b>（ユーザー決定 2026-11-29）。
+        /// </summary>
+        /// <remarks>
+        /// 原寸だと 3.0m のブロックが眼前 30cm を塞ぐ。比率を保ったまま縮小するので、
+        /// 選択中の寸法は <c>3.0 * 0.1 = 0.3m</c> のように読み取れる。
+        /// </remarks>
         [Test]
-        public void PlacementPreview_IsMoreTransparentThanHandPreview()
+        public void HandPreview_ScaleIsOneTenthOfFullSize()
         {
-            Assert.Less(BlockPreviewVisual.PlacementAlpha, BlockPreviewVisual.HandAlpha);
-            Assert.AreEqual(0.35f, BlockPreviewVisual.PlacementAlpha, 1e-4f);
-            Assert.AreEqual(0.5f, BlockPreviewVisual.HandAlpha, 1e-4f);
+            var source = new FakeBlockRaySource("right-hand", new Vector3(0f, 1.5f, 0f), Vector3.forward);
+
+            _sut.Show(source, _frame, Spec(3), false);
+
+            Assert.AreEqual(
+                new Vector3(1.5f, 1.5f, 1.5f) * BlockPreviewVisual.HandPreviewScale,
+                _sut.HandPreview.localScale,
+                "size(3 セル = 1.5m) * 0.1 = 0.15m");
+
+            Assert.AreEqual(0.1f, BlockPreviewVisual.HandPreviewScale, 1e-6f, "1/10 固定");
         }
+
+        /// <summary>最小サイズ（0.5m）は 5cm になる（ユーザー承認済み）。</summary>
+        [Test]
+        public void HandPreview_MinimumSizeIsFiveCentimeters()
+        {
+            var source = new FakeBlockRaySource("right-hand", new Vector3(0f, 1.5f, 0f), Vector3.forward);
+
+            _sut.Show(source, _frame, Spec(1), false);
+
+            Assert.AreEqual(
+                new Vector3(0.05f, 0.05f, 0.05f),
+                _sut.HandPreview.localScale,
+                "0.5m * 0.1 = 5cm");
+        }
+
+        /// <summary>
+        /// <b>配置プレビューは原寸</b>（持ち手だけが 1/10）。持ち手との差で「実際の大きさ」が分かる。
+        /// </summary>
+        [Test]
+        public void PlacementPreview_StaysFullSize()
+        {
+            var source = new FakeBlockRaySource("right-hand", new Vector3(0f, 1.5f, 0f), Vector3.forward);
+
+            _sut.Show(source, _frame, Spec(3), showPlacement: true, placementCell: new Int3(0, 0, 2));
+
+            Assert.AreEqual(new Vector3(1.5f, 1.5f, 1.5f), _sut.PlacementPreview.localScale, "原寸");
+
+            Vector3 hand = _sut.HandPreview.localScale;
+            Vector3 placement = _sut.PlacementPreview.localScale;
+            Assert.AreEqual(
+                BlockPreviewVisual.HandPreviewScale,
+                hand.x / placement.x,
+                1e-5f,
+                "持ち手は配置プレビューの 1/10");
+        }
+
+        /// <summary>輪郭は本体より <see cref="BlockPreviewVisual.PlacementOutlineScale"/> 倍。</summary>
+        [Test]
+        public void PlacementOutline_IsSlightlyLargerThanBody()
+        {
+            var source = new FakeBlockRaySource("right-hand", new Vector3(0f, 1.5f, 0f), Vector3.forward);
+
+            _sut.Show(source, _frame, Spec(2), showPlacement: true, placementCell: new Int3(1, 0, 1));
+
+            Assert.IsNotNull(_sut.PlacementOutline, "輪郭を出す");
+            Assert.AreEqual(
+                _sut.PlacementPreview.localScale * BlockPreviewVisual.PlacementOutlineScale,
+                _sut.PlacementOutline.localScale,
+                "輪郭は 1.04 倍");
+            Assert.Greater(BlockPreviewVisual.PlacementOutlineScale, 1f);
+        }
+
+        /// <summary>
+        /// <b>配置プレビューの本体はパレットの透明度そのまま</b>（固定値を使わない）。
+        /// </summary>
+        /// <remarks>
+        /// 透明度 100% なら本番と同じ見た目で確認できる。0% なら
+        /// <see cref="Mrocks.App.World.BlockAppearanceResolver"/> が輪郭のみに倒す。
+        /// </remarks>
+        [TestCase(100)]
+        [TestCase(50)]
+        [TestCase(0)]
+        public void PlacementPreview_UsesSpecAlpha(int alphaPercent)
+        {
+            var source = new FakeBlockRaySource("right-hand", new Vector3(0f, 1.5f, 0f), Vector3.forward);
+            var spec = new BlockData(Int3.Zero, new Int3(1, 1, 1), BlockColorId.Blue, alphaPercent);
+
+            _sut.Show(source, _frame, spec, showPlacement: true, placementCell: new Int3(0, 0, 2));
+
+            float appliedAlpha = ReadAppliedAlpha(_sut.PlacementPreview);
+
+            Mrocks.App.World.BlockAppearance expected =
+                Mrocks.App.World.BlockAppearanceResolver.Resolve(BlockColorId.Blue, spec.Alpha01);
+
+            Assert.AreEqual(expected.Color.a, appliedAlpha, 1e-4f,
+                $"透明度 {alphaPercent}% がそのまま反映されること");
+            Assert.AreEqual(spec.Alpha01, alphaPercent == 0 ? 0f : appliedAlpha, 1e-4f);
+        }
+
+        /// <summary>透明度を変えると追従する（前フレームの値が残らない）。</summary>
+        [Test]
+        public void PlacementPreview_AlphaChangeIsApplied()
+        {
+            var source = new FakeBlockRaySource("right-hand", new Vector3(0f, 1.5f, 0f), Vector3.forward);
+
+            _sut.Show(source, _frame, Spec(1, BlockColorId.Green, 100), showPlacement: true, placementCell: Int3.Zero);
+            float opaqueAlpha = ReadAppliedAlpha(_sut.PlacementPreview);
+
+            _sut.Show(source, _frame, Spec(1, BlockColorId.Green, 20), showPlacement: true, placementCell: Int3.Zero);
+            float faintAlpha = ReadAppliedAlpha(_sut.PlacementPreview);
+
+            Assert.AreEqual(1f, opaqueAlpha, 1e-4f, "100% は不透明");
+            Assert.AreEqual(0.2f, faintAlpha, 1e-4f, "20% に追随");
+        }
+
+        /// <summary>
+        /// 輪郭は<b>加算合成の発光マテリアル</b>で、色は元の色から作る（固定の白ではない）。
+        /// </summary>
+        [Test]
+        public void Outline_UsesAdditiveGlowOfTheBlockColor()
+        {
+            var source = new FakeBlockRaySource("right-hand", new Vector3(0f, 1.5f, 0f), Vector3.forward);
+
+            _sut.Show(source, _frame, Spec(1, BlockColorId.Red, 100), showPlacement: true, placementCell: Int3.Zero);
+
+            Transform outline = _sut.PlacementOutline;
+            Assert.IsNotNull(outline);
+
+            Mrocks.App.World.BlockAppearance expected =
+                Mrocks.App.World.BlockAppearanceResolver.ResolvePreviewOutline(BlockColorId.Red);
+
+            Assert.AreEqual(
+                Mrocks.App.World.BlockSurfaceKind.PreviewOutline,
+                expected.Kind,
+                "加算合成のプレビュー用マテリアル");
+
+            Color linear = Mrocks.Core.Spec.PaletteSpec.Linear(BlockColorId.Red);
+            Color actual = ReadAppliedColor(outline);
+
+            Assert.AreEqual(expected.Color.a, actual.a, 1e-3f);
+            Assert.Greater(actual.r, linear.r, "元の色より明るい（発光）");
+            Assert.Greater(actual.r, actual.g, "赤は赤のまま（白に固定していない）");
+            Assert.Greater(actual.r, actual.b);
+        }
+
+        /// <summary>黒でも発光が見える（下限を足している）。</summary>
+        [Test]
+        public void Outline_BlackStillGlows()
+        {
+            Mrocks.App.World.BlockAppearance glow =
+                Mrocks.App.World.BlockAppearanceResolver.ResolvePreviewOutline(BlockColorId.Black);
+
+            Assert.Greater(glow.Color.r, 0.02f, "真っ黒だと加算しても見えない");
+            Assert.AreEqual(glow.Color.r, glow.Color.g, 1e-3f, "黒は無彩色のまま");
+            Assert.AreEqual(glow.Color.r, glow.Color.b, 1e-3f);
+        }
+
+        /// <summary>
+        /// 小さな持ち手プレビューでも輪郭が見える（帯の最低幅を確保する）。
+        /// </summary>
+        /// <remarks>
+        /// 5cm の箱を 1.04 倍すると帯は 1mm。実機では 1 ピクセル未満で消える。
+        /// <see cref="BlockPreviewVisual.HandOutlineMinBandMeters"/> を確保するため倍率を上げる。
+        /// </remarks>
+        [Test]
+        public void HandOutline_KeepsMinimumBandOnTinyBlocks()
+        {
+            var source = new FakeBlockRaySource("right-hand", new Vector3(0f, 1.5f, 0f), Vector3.forward);
+
+            _sut.Show(source, _frame, Spec(1), showPlacement: true, placementCell: Int3.Zero);
+
+            Transform body = _sut.HandPreview;
+            Transform outline = _sut.HandOutline;
+
+            Assert.IsNotNull(outline, "持ち手にも輪郭を出す（1/10 で色と存在が分かるように）");
+            Assert.AreEqual(
+                0.05f,
+                body.localScale.x,
+                1e-5f,
+                "持ち手の本体は 5cm");
+
+            float band = (outline.localScale.x - body.localScale.x) * 0.5f;
+            Assert.GreaterOrEqual(
+                band,
+                BlockPreviewVisual.HandOutlineMinBandMeters - 1e-6f,
+                $"輪郭の帯が細すぎる（{band * 1000f:0.00}mm）");
+        }
+
+        /// <summary>大きいブロックでは 1.04 倍のまま（必要以上に太らせない）。</summary>
+        [Test]
+        public void HandOutline_UsesDefaultScaleForLargeBlocks()
+        {
+            var source = new FakeBlockRaySource("right-hand", new Vector3(0f, 1.5f, 0f), Vector3.forward);
+
+            _sut.Show(source, _frame, Spec(6), false);
+
+            Transform body = _sut.HandPreview;
+            Transform outline = _sut.HandOutline;
+
+            Assert.AreEqual(
+                body.localScale * BlockPreviewVisual.PlacementOutlineScale,
+                outline.localScale,
+                "3.0m の 1/10 = 0.3m なら 1.04 倍で十分");
+        }
+
+        // ------------------------------------------------------------------
+        // ヘルパー
+        // ------------------------------------------------------------------
+
+        /// <summary>ビューに適用された色（PropertyBlock）を読む。</summary>
+        /// <remarks>
+        /// マテリアルによって色プロパティが違う（<c>OcclusionLit</c> は <c>_Color</c>、
+        /// Unlit 系は <c>_BaseColor</c>）。<b>シェーダ名で判定する</b>。
+        /// <c>HasProperty</c> では判定できない（URP Unlit は使われない
+        /// <c>[HideInInspector] _Color</c> を互換のために持っている・実測）。
+        /// </remarks>
+        private static Color ReadAppliedColor(Transform view)
+        {
+            var renderer = view.GetComponent<MeshRenderer>();
+            Assert.IsNotNull(renderer, $"{view.name}: MeshRenderer が無い");
+
+            var block = new MaterialPropertyBlock();
+            renderer.GetPropertyBlock(block);
+
+            Material material = renderer.sharedMaterial;
+            Assert.IsNotNull(material, $"{view.name}: マテリアルが無い");
+
+            // 本体は OcclusionLit（_Color）、輪郭は専用 Unlit 系（_BaseColor）。
+            // シェーダ名で判定する（URP Unlit は使わない互換 _Color を持たないので取り違えない）。
+            string property = material.shader != null
+                              && material.shader.name == Mrocks.App.World.BlockMaterials.LitShaderName
+                ? Mrocks.App.World.BlockViewPool.LitColorProperty
+                : Mrocks.App.World.BlockViewPool.UnlitColorProperty;
+
+            return block.GetColor(property);
+        }
+
+        /// <summary>ビューに適用された α を読む（本体・輪郭のどちらにも使う）。</summary>
+        private static float ReadAppliedAlpha(Transform view) => ReadAppliedColor(view).a;
 
         /// <summary>セルを指定した版で配置先を動かすと位置が追随する（0.5m 刻み）。</summary>
         [Test]
@@ -162,17 +394,6 @@ namespace Mrocks.Tests.EditMode
             Assert.AreEqual(Mrocks.App.World.MrocksLayers.PreviewIndex, layer);
             Assert.AreNotEqual(Mrocks.App.World.MrocksLayers.BlockIndex, layer,
                 "MrocksBlock に置くと自分のプレビューへ吸着する");
-        }
-
-        /// <summary>サイズは <c>size * 0.5</c>（1m Cube プレハブ）。</summary>
-        [Test]
-        public void HandPreview_ScaleFollowsSpec()
-        {
-            var source = new FakeBlockRaySource("right-hand", new Vector3(0f, 1.5f, 0f), Vector3.forward);
-
-            _sut.Show(source, _frame, Spec(3), false);
-
-            Assert.AreEqual(new Vector3(1.5f, 1.5f, 1.5f), _sut.HandPreview.localScale, "3 セル = 1.5m");
         }
     }
 }

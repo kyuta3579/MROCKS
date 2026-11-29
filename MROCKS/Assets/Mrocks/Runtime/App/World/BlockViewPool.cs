@@ -39,6 +39,7 @@ namespace Mrocks.App.World
 
         private Material _litMaterial;
         private Material _outlineMaterial;
+        private Material _previewMaterial;
         private MaterialPropertyBlock _properties;
 
         /// <summary>コンストラクタ。</summary>
@@ -123,7 +124,6 @@ namespace Mrocks.App.World
         /// <summary>色と透明度だけを適用する（プレビューからの再利用に備えて分離してある）。</summary>
         public void ApplyAppearance(BlockView view, BlockColorId color, float alpha01)
             => ApplyAppearance(view, BlockAppearanceResolver.Resolve(color, alpha01));
-
         /// <summary>解決済みの見た目を適用する（<see cref="WorldRenderPlanner"/> の結果をそのまま渡せる）。</summary>
         public void ApplyAppearance(BlockView view, BlockAppearance appearance)
         {
@@ -180,6 +180,12 @@ namespace Mrocks.App.World
                 return _outlineMaterial;
             }
 
+            if (kind == BlockSurfaceKind.PreviewOutline)
+            {
+                _previewMaterial ??= BlockMaterials.CreatePreviewGlow(Color.white);
+                return _previewMaterial;
+            }
+
             _litMaterial ??= BlockMaterials.Create(
                 BlockMaterials.LitShaderName, LitColorProperty, Color.white, "Lit");
             return _litMaterial;
@@ -197,6 +203,16 @@ namespace Mrocks.App.World
 
         /// <summary>グリッド線。<c>Universal Render Pipeline/Unlit</c>（遮蔽なし・設計 04 T7）。</summary>
         public const string GridShaderName = "Universal Render Pipeline/Unlit";
+
+        /// <summary>
+        /// プレビューの輪郭（発光）。<c>Assets/Mrocks/Resources/MrocksPreviewGlow.shader</c>（加算合成）。
+        /// </summary>
+        /// <remarks>
+        /// <b>URP Unlit では実現できない</b>（<c>_EmissionColor</c> が無く、加算合成の切り替えが
+        /// <c>shader_feature_local</c> なのでビルドで剥がれ得る）。詳細は
+        /// <see cref="CreatePreviewGlow"/> を参照。
+        /// </remarks>
+        public const string PreviewGlowShaderName = "MROCKS/PreviewGlow";
 
         /// <summary>シェーダが見つからないときの代替。ピンク（エラー）にしないため。</summary>
         public const string FallbackShaderName = "Universal Render Pipeline/Unlit";
@@ -225,5 +241,61 @@ namespace Mrocks.App.World
 
             return material;
         }
+
+        /// <summary>
+        /// <b>加算合成</b>のプレビュー用マテリアルを作る（輪郭を「発光して見える」ようにする）。
+        /// </summary>
+        /// <param name="color">マテリアル既定色（実際の色は PropertyBlock で渡す）。</param>
+        /// <remarks>
+        /// <para>
+        /// <b>URP Unlit は使わない。</b>理由は 2 つ（どちらも実測）:
+        /// </para>
+        /// <list type="number">
+        /// <item><description>
+        /// URP Unlit に <c>_EmissionColor</c> は無い（<c>Unlit.shader</c> の Properties は
+        /// <c>_BaseMap</c> / <c>_BaseColor</c> / <c>_Cutoff</c> と内部プロパティのみ）。
+        /// </description></item>
+        /// <item><description>
+        /// 透明パスは <c>#pragma shader_feature_local_fragment _SURFACE_TYPE_TRANSPARENT</c> で切り替わる。
+        /// <c>shader_feature_local</c> は「ビルドに含まれるマテリアルがそのキーワードを使って
+        /// いなければ剥がされる」ため、<b>実行時にマテリアルプロパティを書き換えて加算合成に
+        /// する方式は、ビルドでマゼンタ（シェーダエラー色）になり得る</b>。
+        /// 実際に Play Mode の再入でプロパティが既定値へ戻り、マゼンタで描かれるのを観測した。
+        /// </description></item>
+        /// </list>
+        /// <para>
+        /// そこで <c>Assets/Mrocks/Resources/MrocksPreviewGlow.shader</c>（<c>Blend SrcAlpha One</c> /
+        /// <c>ZWrite Off</c> / <c>Cull Front</c> の専用 URP シェーダ）を使う。
+        /// <c>Resources/</c> 配下なのでビルドに必ず含まれ、キーワード剥がれの影響も受けない。
+        /// </para>
+        /// </remarks>
+        public static Material CreatePreviewGlow(Color color)
+        {
+            Shader shader = Shader.Find(PreviewGlowShaderName);
+            if (shader == null)
+            {
+                Debug.LogWarning(
+                    $"[MROCKS] シェーダ '{PreviewGlowShaderName}' が見つかりません。" +
+                    $"プレビューの輪郭は '{FallbackShaderName}' で代用します（発光しない）。");
+
+                // 代用時は「明るくした色の Unlit」。加算にはできないので光っては見えない。
+                return Create(FallbackShaderName, BlockViewPool.UnlitColorProperty, color, "PreviewOutlineFallback");
+            }
+
+            var material = new Material(shader)
+            {
+                name = "MROCKS/PreviewOutline",
+                hideFlags = HideFlags.HideAndDontSave,
+                enableInstancing = true
+            };
+
+            if (material.HasProperty(BlockViewPool.UnlitColorProperty))
+            {
+                material.SetColor(BlockViewPool.UnlitColorProperty, color);
+            }
+
+            return material;
+        }
+
     }
 }
