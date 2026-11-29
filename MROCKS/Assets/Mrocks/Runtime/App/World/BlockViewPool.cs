@@ -20,27 +20,25 @@ namespace Mrocks.App.World
     /// Simulator 検証がシーン配線に依存しない（プレハブが無くても描画が止まらない）。
     /// </para>
     /// <para>
-    /// マテリアルは 2 種類だけ（不透明用 / 輪郭用）を共有し、<b>色は
-    /// <see cref="MaterialPropertyBlock"/></b> でインスタンスごとに与える。
-    /// ブロックが 20000 個あっても <see cref="Material"/> は増えない。
+    /// <b>色はマテリアルで持つ（プロパティブロックは使わない）。</b>
+    /// SRP Batcher 有効時（<c>GraphicsSettings.useScriptableRenderPipelineBatching == true</c>、
+    /// 実測）はプロパティブロックによる <c>UnityPerMaterial</c> プロパティの上書きが
+    /// 無効になり、全ブロックが白くなる不具合が出た。
+    /// 代わりに <see cref="BlockMaterialCache"/>（色 × 透明度ごとの遅延生成キャッシュ）を使う。
     /// </para>
     /// </remarks>
     public sealed class BlockViewPool
     {
-        /// <summary>不透明ブロックの色プロパティ。実測値（<c>OcclusionLit.shader</c> の Properties）。</summary>
-        public const string LitColorProperty = "_Color";
+        /// <summary>不透明ブロックの色プロパティ（<c>MROCKS/BlockOccluded</c>）。</summary>
+        public const string LitColorProperty = "_BaseColor";
 
-        /// <summary>輪郭・プレビューの色プロパティ。実測値（<c>URP/OcclusionUnlit.shader</c> の Properties）。</summary>
+        /// <summary>輪郭・プレビューの色プロパティ（<c>MROCKS/BlockOutline</c> 系）。</summary>
         public const string UnlitColorProperty = "_BaseColor";
 
         private readonly Transform _root;
         private readonly Stack<BlockView> _idle = new Stack<BlockView>();
         private readonly List<BlockView> _rented = new List<BlockView>();
-
-        private Material _litMaterial;
-        private Material _outlineMaterial;
-        private Material _previewMaterial;
-        private MaterialPropertyBlock _properties;
+        private readonly BlockMaterialCache _materials = new BlockMaterialCache();
 
         /// <summary>コンストラクタ。</summary>
         /// <param name="root">貸し出す GameObject の親。null ならルート直下に作る。</param>
@@ -71,6 +69,9 @@ namespace Mrocks.App.World
 
         /// <summary>貸出中のビュー（描画対象）。</summary>
         public IReadOnlyList<BlockView> Active => _rented;
+
+        /// <summary>このプールが作ったマテリアルのキャッシュ（テスト・診断用）。</summary>
+        public BlockMaterialCache Materials => _materials;
 
         /// <summary>1 個借りる。<see cref="BlockView.SourceIndex"/> は -1 で返る。</summary>
         public BlockView Rent()
@@ -108,6 +109,7 @@ namespace Mrocks.App.World
 
             _rented.Clear();
         }
+
         /// <summary>ブロックの位置・回転・スケール・見た目をまとめて設定する（設計 02 §6 手順 4）。</summary>
         public void Apply(BlockView view, BlockData block, GridFrame frame)
         {
@@ -118,24 +120,23 @@ namespace Mrocks.App.World
             t.rotation = Quaternion.Euler(0f, frame.YawDegrees, 0f);
             t.localScale = GridFrame.ScaleFor(block.SizeCells);
 
-            ApplyAppearance(view, block.Color, block.Alpha01);
+            ApplyAppearance(view, block.Color, block.AlphaPercent);
         }
 
-        /// <summary>色と透明度だけを適用する（プレビューからの再利用に備えて分離してある）。</summary>
+        /// <summary>色と透明度（%）だけを適用する（プレビューからの再利用に備えて分離してある）。</summary>
+        public void ApplyAppearance(BlockView view, BlockColorId color, int alphaPercent)
+            => ApplyAppearance(view, BlockAppearanceResolver.Resolve(color, alphaPercent));
+
+        /// <summary>色と透明度（0..1）だけを適用する。</summary>
         public void ApplyAppearance(BlockView view, BlockColorId color, float alpha01)
             => ApplyAppearance(view, BlockAppearanceResolver.Resolve(color, alpha01));
+
         /// <summary>解決済みの見た目を適用する（<see cref="WorldRenderPlanner"/> の結果をそのまま渡せる）。</summary>
         public void ApplyAppearance(BlockView view, BlockAppearance appearance)
         {
             if (view == null) return;
 
-            _properties ??= new MaterialPropertyBlock();
-            _properties.Clear();
-            _properties.SetColor(
-                appearance.Kind == BlockSurfaceKind.Lit ? LitColorProperty : UnlitColorProperty,
-                appearance.Color);
-
-            view.SetAppearance(GetMaterial(appearance.Kind), _properties);
+            view.SetMaterial(_materials.Get(appearance));
         }
 
         // ------------------------------------------------------------------
@@ -150,6 +151,7 @@ namespace Mrocks.App.World
             view.gameObject.SetActive(false);
             _idle.Push(view);
         }
+
         private BlockView Create()
         {
             GameObject instance = Prefab != null
@@ -170,36 +172,31 @@ namespace Mrocks.App.World
 
             return view;
         }
-
-        private Material GetMaterial(BlockSurfaceKind kind)
-        {
-            if (kind == BlockSurfaceKind.TransparentOutline)
-            {
-                _outlineMaterial ??= BlockMaterials.Create(
-                    BlockMaterials.UnlitShaderName, UnlitColorProperty, Color.white, "Outline");
-                return _outlineMaterial;
-            }
-
-            if (kind == BlockSurfaceKind.PreviewOutline)
-            {
-                _previewMaterial ??= BlockMaterials.CreatePreviewGlow(Color.white);
-                return _previewMaterial;
-            }
-
-            _litMaterial ??= BlockMaterials.Create(
-                BlockMaterials.LitShaderName, LitColorProperty, Color.white, "Lit");
-            return _litMaterial;
-        }
     }
 
-    /// <summary>MROCKS が使うシェーダ名とマテリアル生成。シェーダ名はすべて実測値。</summary>
+    /// <summary>MROCKS が使うシェーダ名とマテリアル生成。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>SDK の遮蔽シェーダは使わない。</b>SDK の <c>OcclusionLit</c> / <c>OcclusionUnlit</c> は、
+    /// <c>SOFT_OCCLUSION</c> キーワードが
+    /// 有効で前処理テクスチャが未生成の間 <c>output *= 0</c> する（= 完全に不可視）。
+    /// <c>EnvironmentDepthManager.TryFetchDepthTexture</c> は
+    /// <c>SetOcclusionShaderKeywords</c> を <c>PreprocessDepthTexture</c> より先に呼ぶため、
+    /// 初回フレームでこの状態が必ず起きる。実機で「ブロックが見えない」の直接原因。
+    /// </para>
+    /// <para>
+    /// 代わりに自前の <c>MROCKS/BlockOccluded</c> / <c>MROCKS/BlockOutline</c> を使う。
+    /// どちらもグローバル float <c>_OcclusionEnabled</c> が 1 のときだけ遮蔽を適用し、
+    /// 0 なら素通しする。<c>Resources/</c> 配下なのでビルドに必ず含まれる。
+    /// </para>
+    /// </remarks>
     public static class BlockMaterials
     {
-        /// <summary>配置済みブロック本体。<c>Shaders/EnvironmentDepth/OcclusionLit.shader</c>（環境遮蔽あり）。</summary>
-        public const string LitShaderName = "EnvironmentDepth/OcclusionLit";
+        /// <summary>配置済みブロック本体。<c>Assets/Mrocks/Resources/MrocksBlockOccluded.shader</c>。</summary>
+        public const string LitShaderName = "MROCKS/BlockOccluded";
 
-        /// <summary>輪郭・プレビュー。<c>Shaders/EnvironmentDepth/URP/OcclusionUnlit.shader</c>（環境遮蔽あり）。</summary>
-        public const string UnlitShaderName = "EnvironmentDepth/URP/OcclusionUnlit";
+        /// <summary>透明度 0% の輪郭。<c>Assets/Mrocks/Resources/MrocksBlockOutline.shader</c>。</summary>
+        public const string UnlitShaderName = "MROCKS/BlockOutline";
 
         /// <summary>グリッド線。<c>Universal Render Pipeline/Unlit</c>（遮蔽なし・設計 04 T7）。</summary>
         public const string GridShaderName = "Universal Render Pipeline/Unlit";
@@ -217,17 +214,79 @@ namespace Mrocks.App.World
         /// <summary>シェーダが見つからないときの代替。ピンク（エラー）にしないため。</summary>
         public const string FallbackShaderName = "Universal Render Pipeline/Unlit";
 
+        /// <summary>半透明の描画順（<c>UnityEngine.Rendering.RenderQueue.Transparent</c> = 3000）。</summary>
+        public const int TransparentRenderQueue = 3000;
+
         /// <summary>
-        /// 実行時マテリアルを作る。色は <see cref="MaterialPropertyBlock"/> で上書きする前提なので
-        /// マテリアル自体は渡された色（通常は白）で作る。
+        /// 遮蔽を ON/OFF するグローバル float の名前。<c>MROCKS/BlockOccluded</c> と
+        /// <c>MROCKS/BlockOutline</c> が読む。
         /// </summary>
-        public static Material Create(string shaderName, string colorProperty, Color color, string label)
+        /// <remarks>
+        /// <b>制御するのは <c>MROCKS.Platform.Quest</c> の <c>EnvironmentDepthOcclusionProvider</c>
+        /// だけ</b>（<c>App</c> からは触らない）。深度が準備できた後に 1、それ以外は 0。
+        /// 定数の正典は <see cref="Mrocks.Platform.OcclusionGlobals"/>（依存の向きを守るため）。
+        /// </remarks>
+        public const string OcclusionEnabledKeyword = Mrocks.Platform.OcclusionGlobals.OcclusionEnabledProperty;
+
+        /// <summary>見た目に対応するマテリアルを新規作成する。</summary>
+        /// <param name="appearance">色・透明度・種別。</param>
+        public static Material CreateFor(BlockAppearance appearance)
+        {
+            switch (appearance.Kind)
+            {
+                case BlockSurfaceKind.PreviewOutline:
+                    return CreatePreviewGlow(appearance.Color);
+
+                case BlockSurfaceKind.TransparentOutline:
+                    return Create(
+                        UnlitShaderName,
+                        UnlitColorProperty,
+                        appearance.Color,
+                        $"Outline_{appearance.ColorId}",
+                        transparent: true);
+
+                default:
+                    return Create(
+                        LitShaderName,
+                        LitColorProperty,
+                        appearance.Color,
+                        $"Lit_{appearance.ColorId}_{appearance.AlphaPercent}",
+                        transparent: appearance.AlphaPercent < BlockSpec.MaxAlphaPercent);
+            }
+        }
+
+        /// <summary>ブロックの色プロパティ名（<c>MROCKS/BlockOccluded</c>）。</summary>
+        public const string LitColorProperty = BlockViewPool.LitColorProperty;
+
+        /// <summary>輪郭の色プロパティ名（<c>MROCKS/BlockOutline</c>）。</summary>
+        public const string UnlitColorProperty = BlockViewPool.UnlitColorProperty;
+
+        /// <summary>
+        /// 実行時マテリアルを作る。色はマテリアル自体に設定する
+        /// （プロパティブロックは SRP Batcher で無効になるため使わない）。
+        /// </summary>
+        /// <param name="shaderName">シェーダ名。見つからなければ <see cref="FallbackShaderName"/>。</param>
+        /// <param name="colorProperty">色プロパティ名。</param>
+        /// <param name="color">設定する色。</param>
+        /// <param name="label">マテリアル名の接尾辞。</param>
+        /// <param name="transparent">
+        /// 半透明として描くか。URP シェーダは <c>Surface Type</c> がキーワードで決まるため、
+        /// <c>_Surface</c> / <c>_Blend</c> とキーワードを明示する（自前シェーダは
+        /// ブレンド式がシェーダに固定なので影響しない）。
+        /// </param>
+        public static Material Create(
+            string shaderName,
+            string colorProperty,
+            Color color,
+            string label,
+            bool transparent = false)
         {
             Shader shader = Shader.Find(shaderName);
             if (shader == null)
             {
                 Debug.LogWarning($"[MROCKS] シェーダ '{shaderName}' が見つかりません。'{FallbackShaderName}' で代用します。");
                 shader = Shader.Find(FallbackShaderName);
+                transparent = transparent && shader != null;
             }
 
             var material = new Material(shader)
@@ -239,13 +298,23 @@ namespace Mrocks.App.World
 
             if (material.HasProperty(colorProperty)) material.SetColor(colorProperty, color);
 
+            if (transparent)
+            {
+                // URP Unlit へのフォールバック時だけ意味を持つ（自前シェーダには無いプロパティ）。
+                if (material.HasProperty("_Surface")) material.SetFloat("_Surface", 1f);
+                if (material.HasProperty("_Blend")) material.SetFloat("_Blend", 0f);
+                material.SetOverrideTag("RenderType", "Transparent");
+                material.renderQueue = TransparentRenderQueue;
+                material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            }
+
             return material;
         }
 
         /// <summary>
         /// <b>加算合成</b>のプレビュー用マテリアルを作る（輪郭を「発光して見える」ようにする）。
         /// </summary>
-        /// <param name="color">マテリアル既定色（実際の色は PropertyBlock で渡す）。</param>
+        /// <param name="color">マテリアルの色。</param>
         /// <remarks>
         /// <para>
         /// <b>URP Unlit は使わない。</b>理由は 2 つ（どちらも実測）:
@@ -279,7 +348,12 @@ namespace Mrocks.App.World
                     $"プレビューの輪郭は '{FallbackShaderName}' で代用します（発光しない）。");
 
                 // 代用時は「明るくした色の Unlit」。加算にはできないので光っては見えない。
-                return Create(FallbackShaderName, BlockViewPool.UnlitColorProperty, color, "PreviewOutlineFallback");
+                return Create(
+                    FallbackShaderName,
+                    BlockViewPool.UnlitColorProperty,
+                    color,
+                    "PreviewOutlineFallback",
+                    transparent: true);
             }
 
             var material = new Material(shader)
@@ -296,6 +370,5 @@ namespace Mrocks.App.World
 
             return material;
         }
-
     }
 }

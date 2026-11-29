@@ -5,13 +5,19 @@ namespace Mrocks.App.World
     using Mrocks.Core.Spec;
 
     /// <summary>ブロックの見た目の種類。</summary>
+    /// <remarks>
+    /// <b>SDK の遮蔽シェーダ（<c>OcclusionLit</c> / <c>OcclusionUnlit</c>）は使わない。</b>
+    /// 詳細は <see cref="BlockMaterials"/> を参照。遮蔽は自前の
+    /// <c>MROCKS/BlockOccluded</c> / <c>MROCKS/BlockOutline</c> が
+    /// グローバル float <c>_OcclusionEnabled</c> で制御する。
+    /// </remarks>
     public enum BlockSurfaceKind
     {
-        /// <summary><c>EnvironmentDepth/OcclusionLit</c> で描く（環境遮蔽を受ける）。</summary>
+        /// <summary><c>MROCKS/BlockOccluded</c> で描く（ライティング + 環境遮蔽）。</summary>
         Lit = 0,
 
         /// <summary>
-        /// <c>EnvironmentDepth/URP/OcclusionUnlit</c> で輪郭だけ描く。
+        /// <c>MROCKS/BlockOutline</c> で輪郭だけ描く。
         /// 透明度 0% のブロックが「そこにある」と分かるようにするため（設計 03 §4.3）。
         /// </summary>
         TransparentOutline = 1,
@@ -21,21 +27,31 @@ namespace Mrocks.App.World
         /// 元の色を明るくした色を重ねて「発光して見える」ようにする。
         /// </summary>
         /// <remarks>
-        /// <b><c>OcclusionUnlit</c> はブレンド方式がシェーダに固定されている</b>
-        /// （<c>Blend SrcAlpha OneMinusSrcAlpha</c>）ので加算にできない。また URP Unlit には
-        /// <c>_EmissionColor</c> が無い。したがって「加算合成 + 明るい色」で発光を表現する。
         /// 環境遮蔽は受けない（プレビューは壁越しでも位置が分かった方が操作しやすい）。
         /// </remarks>
         PreviewOutline = 2
     }
 
-    /// <summary>1 個のブロックの見た目（マテリアル種別 + 色）。</summary>
+    /// <summary>1 個のブロックの見た目（マテリアル種別 + 色 + 透明度）。</summary>
+    /// <remarks>
+    /// <para>
+    /// <b>透明度を <c>int</c>（%）で持つ。</b>マテリアルは「色 × 透明度」ごとに 1 個を
+    /// 使い回すため（<see cref="BlockMaterialCache"/>）、<b>キーに float を使わない</b>。
+    /// 浮動小数の一致比較は環境でぶれる。
+    /// </para>
+    /// <para>
+    /// <see cref="AlphaPercent"/> は <see cref="BlockSurfaceKind.Lit"/> のときだけ意味を持つ。
+    /// 輪郭系はマテリアルの色が色だけで決まるため、キャッシュは 0 として扱う。
+    /// </para>
+    /// </remarks>
     public readonly struct BlockAppearance
     {
-        public BlockAppearance(BlockSurfaceKind kind, Color color)
+        public BlockAppearance(BlockSurfaceKind kind, Color color, BlockColorId colorId, int alphaPercent)
         {
             Kind = kind;
             Color = color;
+            ColorId = colorId;
+            AlphaPercent = alphaPercent;
         }
 
         /// <summary>どのマテリアルで描くか。</summary>
@@ -46,6 +62,12 @@ namespace Mrocks.App.World
         /// （<see cref="BlockAppearanceResolver"/> の remarks を参照）。
         /// </summary>
         public Color Color { get; }
+
+        /// <summary>パレットの色 ID。マテリアルキャッシュのキー。</summary>
+        public BlockColorId ColorId { get; }
+
+        /// <summary>透明度（%）。<see cref="BlockSurfaceKind.Lit"/> のときだけ意味を持つ。</summary>
+        public int AlphaPercent { get; }
     }
 
     /// <summary>
@@ -53,13 +75,13 @@ namespace Mrocks.App.World
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b><c>OcclusionLit</c> は乗算済みブレンド</b>（<c>Blend One OneMinusSrcAlpha</c>、
-    /// <c>Shaders/EnvironmentDepth/OcclusionLit.shader</c> L39）。素の <c>_Color.rgb</c> を渡すと
+    /// <b><c>MROCKS/BlockOccluded</c> は乗算済みブレンド</b>（<c>Blend One OneMinusSrcAlpha</c>、
+    /// SDK の <c>OcclusionLit</c> と同じ）。素の <c>_BaseColor.rgb</c> を渡すと
     /// RGB が加算されて明るく飛ぶため、<b>RGB も α 倍する</b>。
     /// </para>
     /// <para>
-    /// <b><c>OcclusionUnlit</c> は通常の α ブレンド</b>（<c>Blend SrcAlpha OneMinusSrcAlpha</c>、
-    /// <c>URP/OcclusionUnlit.shader</c> L38）。こちらは α を掛けない。
+    /// <b><c>MROCKS/BlockOutline</c> は通常の α ブレンド</b>（<c>Blend SrcAlpha OneMinusSrcAlpha</c>）。
+    /// こちらは α を掛けない。
     /// </para>
     /// <para>透明度 0% は「見えない」ではなく「輪郭だけ見える」に倒す（設計 03 §4.3 の表）。</para>
     /// </remarks>
@@ -92,23 +114,35 @@ namespace Mrocks.App.World
         /// <summary>プレビューの輪郭の加算量（0..1）。透明度 100% でも輪郭が見えるよう固定値。</summary>
         public const float PreviewOutlineAlpha = 0.55f;
 
-        /// <summary>色と透明度から見た目を決める。透明度は 0..1 にクランプする。</summary>
-        public static BlockAppearance Resolve(BlockColorId color, float alpha01)
+        /// <summary>色と透明度（%）から見た目を決める。</summary>
+        /// <param name="color">パレットの色。</param>
+        /// <param name="alphaPercent">0..100。範囲外はクランプ。</param>
+        public static BlockAppearance Resolve(BlockColorId color, int alphaPercent)
         {
-            float alpha = Mathf.Clamp01(alpha01);
+            int percent = Mathf.Clamp(alphaPercent, BlockSpec.MinAlphaPercent, BlockSpec.MaxAlphaPercent);
             Color linear = PaletteSpec.Linear(color);
 
-            if (alpha <= 0f)
+            if (percent <= 0)
             {
                 linear.a = OutlineAlpha;
-                return new BlockAppearance(BlockSurfaceKind.TransparentOutline, linear);
+                return new BlockAppearance(BlockSurfaceKind.TransparentOutline, linear, color, 0);
             }
 
             // 乗算済みブレンド（One OneMinusSrcAlpha）に合わせて RGB も α 倍する。
+            float alpha = percent / (float)BlockSpec.MaxAlphaPercent;
             return new BlockAppearance(
                 BlockSurfaceKind.Lit,
-                new Color(linear.r * alpha, linear.g * alpha, linear.b * alpha, alpha));
+                new Color(linear.r * alpha, linear.g * alpha, linear.b * alpha, alpha),
+                color,
+                percent);
         }
+
+        /// <summary>
+        /// 色と透明度（0..1）から見た目を決める。透明度は 0..100% に丸めて
+        /// <see cref="Resolve(BlockColorId, int)"/> へ渡す（マテリアルのキーを整数に保つ）。
+        /// </summary>
+        public static BlockAppearance Resolve(BlockColorId color, float alpha01)
+            => Resolve(color, Mathf.RoundToInt(Mathf.Clamp01(alpha01) * BlockSpec.MaxAlphaPercent));
 
         /// <summary>
         /// プレビューの輪郭（発光）の見た目を決める。<b>透明度は使わない</b>。
@@ -129,7 +163,9 @@ namespace Mrocks.App.World
 
             return new BlockAppearance(
                 BlockSurfaceKind.PreviewOutline,
-                new Color(r, g, b, PreviewOutlineAlpha));
+                new Color(r, g, b, PreviewOutlineAlpha),
+                color,
+                0);
         }
 
         /// <summary>透明度（%）を 0..1 へ。範囲外はクランプ。</summary>

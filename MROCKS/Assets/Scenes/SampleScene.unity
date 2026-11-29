@@ -332,10 +332,13 @@ MonoBehaviour:
   _router: {fileID: 2124173905}
   _preview: {fileID: 977076672}
   _worldRenderer: {fileID: 118687482}
-  _currentSizeCells: 1
+  _currentSizeX: 1
+  _currentSizeY: 1
+  _currentSizeZ: 1
   _currentColor: 0
   _currentAlphaPercent: 100
   _isEnabled: 1
+  _mode: 0
   _allowDeletion: 1
   _placementMaxDistance: 6
   _logOperations: 1
@@ -882,6 +885,7 @@ MonoBehaviour:
   _placement: {fileID: 139159781}
   _inputVisualRoots: []
   _hideVisualsOnFocusLost: 1
+  _appRoot: {fileID: 0}
 --- !u!4 &822940763
 Transform:
   m_ObjectHideFlags: 0
@@ -1160,7 +1164,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 71a155ece80369d4e99bdaf5e59169b5, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Meta.XR.EnvironmentDepth::Meta.XR.EnvironmentDepth.EnvironmentDepthManager
-  _occlusionShadersMode: 2
+  _occlusionShadersMode: 0
   _removeHands: 0
   CustomTrackingSpace: {fileID: 0}
   <MaskMeshFilters>k__BackingField: []
@@ -1288,6 +1292,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: ee170b418aeb5457486afff2a78861d3, type: 3}
   m_Name: 
   m_EditorClassIdentifier: MROCKS.App::Mrocks.App.World.GridLineRenderer
+  _useRibbonLines: 0
 --- !u!23 &1284056445
 MeshRenderer:
   m_ObjectHideFlags: 0

@@ -106,53 +106,67 @@ namespace Mrocks.Tests.EditMode
         // 色 / 透明度 → マテリアル（設計 03 §4.3）
         // ------------------------------------------------------------------
 
-        /// <summary>不透明ブロックは <c>OcclusionLit</c>（遮蔽あり）。</summary>
+        /// <summary>不透明ブロックは Lit（遮蔽あり・<see cref="BlockMaterials.LitShaderName"/>）。</summary>
         [Test]
         public void Appearance_Opaque_UsesLit()
         {
-            BlockAppearance appearance = BlockAppearanceResolver.Resolve(BlockColorId.Green, 1f);
+            BlockAppearance appearance = BlockAppearanceResolver.Resolve(BlockColorId.Green, 100);
 
             Assert.AreEqual(BlockSurfaceKind.Lit, appearance.Kind);
             Assert.AreEqual(1f, appearance.Color.a, 1e-4f);
-            StringAssert.Contains("OcclusionLit", BlockMaterials.LitShaderName);
+            Assert.AreEqual(BlockColorId.Green, appearance.ColorId);
+            Assert.AreEqual(100, appearance.AlphaPercent);
+            StringAssert.Contains("BlockOccluded", BlockMaterials.LitShaderName);
         }
 
         /// <summary>
-        /// <c>OcclusionLit</c> は乗算済みブレンド（<c>One OneMinusSrcAlpha</c>）なので、
+        /// Lit は乗算済みブレンド（<c>One OneMinusSrcAlpha</c>）なので、
         /// 半透明では RGB も α 倍する（そうしないと加算されて白飛びする）。
         /// </summary>
         [Test]
         public void Appearance_SemiTransparent_PremultipliesRgb()
         {
-            BlockAppearance appearance = BlockAppearanceResolver.Resolve(BlockColorId.Green, 0.4f);
+            BlockAppearance appearance = BlockAppearanceResolver.Resolve(BlockColorId.Green, 40);
 
             Assert.AreEqual(BlockSurfaceKind.Lit, appearance.Kind);
             Assert.AreEqual(0.4f, appearance.Color.a, 1e-4f);
+            Assert.AreEqual(40, appearance.AlphaPercent, "マテリアルのキーは % の整数");
 
             Color linear = PaletteSpec.Linear(BlockColorId.Green);
             Assert.AreEqual(linear.r * 0.4f, appearance.Color.r, 1e-4f, "RGB も α 倍");
             Assert.AreEqual(linear.g * 0.4f, appearance.Color.g, 1e-4f);
         }
 
-        /// <summary>透明度 0% は輪郭だけ（<c>OcclusionUnlit</c>・α 0.15）で「そこにある」ことを示す。</summary>
+        /// <summary>0..1 の透明度も同じ結果になる（% に丸めてから解決する）。</summary>
+        [Test]
+        public void Appearance_Alpha01Overload_RoundsToPercent()
+        {
+            BlockAppearance fromPercent = BlockAppearanceResolver.Resolve(BlockColorId.Green, 40);
+            BlockAppearance fromFloat = BlockAppearanceResolver.Resolve(BlockColorId.Green, 0.4f);
+
+            Assert.AreEqual(fromPercent.AlphaPercent, fromFloat.AlphaPercent);
+            Assert.AreEqual(fromPercent.Color.a, fromFloat.Color.a, 1e-4f);
+        }
+
+        /// <summary>透明度 0% は輪郭だけ（α 0.15）で「そこにある」ことを示す。</summary>
         [Test]
         public void Appearance_ZeroAlpha_UsesOutline()
         {
-            BlockAppearance appearance = BlockAppearanceResolver.Resolve(BlockColorId.Black, 0f);
+            BlockAppearance appearance = BlockAppearanceResolver.Resolve(BlockColorId.Black, 0);
 
             Assert.AreEqual(BlockSurfaceKind.TransparentOutline, appearance.Kind);
             Assert.AreEqual(BlockAppearanceResolver.OutlineAlpha, appearance.Color.a, 1e-4f);
-            StringAssert.Contains("OcclusionUnlit", BlockMaterials.UnlitShaderName);
+            StringAssert.Contains("BlockOutline", BlockMaterials.UnlitShaderName);
         }
 
         /// <summary>透明度の範囲外はクランプする。</summary>
         [Test]
         public void Appearance_ClampsAlpha()
         {
-            Assert.AreEqual(1f, BlockAppearanceResolver.Resolve(BlockColorId.Green, 5f).Color.a, 1e-4f);
+            Assert.AreEqual(1f, BlockAppearanceResolver.Resolve(BlockColorId.Green, 500).Color.a, 1e-4f);
             Assert.AreEqual(
                 BlockSurfaceKind.TransparentOutline,
-                BlockAppearanceResolver.Resolve(BlockColorId.Green, -1f).Kind);
+                BlockAppearanceResolver.Resolve(BlockColorId.Green, -20).Kind);
         }
 
         /// <summary>9 色すべてで例外を出さない。</summary>
@@ -162,7 +176,7 @@ namespace Mrocks.Tests.EditMode
             for (int i = 0; i < BlockSpec.ColorCount; i++)
             {
                 var color = (BlockColorId)i;
-                BlockAppearance appearance = BlockAppearanceResolver.Resolve(color, 0.7f);
+                BlockAppearance appearance = BlockAppearanceResolver.Resolve(color, 70);
 
                 Assert.AreEqual(BlockSurfaceKind.Lit, appearance.Kind, color.ToString());
                 Assert.AreEqual(0.7f, appearance.Color.a, 1e-4f, color.ToString());
@@ -192,7 +206,9 @@ namespace Mrocks.Tests.EditMode
             Assert.IsNotNull(Shader.Find(BlockMaterials.GridShaderName), BlockMaterials.GridShaderName);
         }
 
-        /// <summary>色プロパティ名も実測値（<c>OcclusionLit</c> は <c>_Color</c>、<c>OcclusionUnlit</c> は <c>_BaseColor</c>）。</summary>
+        /// <summary>
+        /// 色プロパティ名も実測値。自前シェーダは両方 <c>_BaseColor</c>（URP の慣習）。
+        /// </summary>
         [Test]
         public void BlockMaterials_ColorPropertiesMatchShaders()
         {
@@ -204,11 +220,15 @@ namespace Mrocks.Tests.EditMode
 
             try
             {
-                Assert.IsTrue(litMaterial.HasProperty(BlockViewPool.LitColorProperty), "_Color");
-                Assert.AreEqual("_Color", BlockViewPool.LitColorProperty);
+                Assert.IsTrue(litMaterial.HasProperty(BlockViewPool.LitColorProperty), "_BaseColor");
+                Assert.AreEqual("_BaseColor", BlockViewPool.LitColorProperty);
 
                 Assert.IsTrue(unlitMaterial.HasProperty(BlockViewPool.UnlitColorProperty), "_BaseColor");
                 Assert.AreEqual("_BaseColor", BlockViewPool.UnlitColorProperty);
+
+                // 遮蔽は自前のグローバル float で制御する（SDK のキーワードではない）。
+                Assert.IsFalse(litMaterial.HasProperty("_OcclusionEnabled"),
+                    "_OcclusionEnabled は UnityPerMaterial の外（グローバル）に置くこと");
             }
             finally
             {

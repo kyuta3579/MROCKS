@@ -38,16 +38,24 @@ namespace Mrocks.App.World
         public int SourceIndex { get; set; } = -1;
 
         /// <summary>
-        /// 見た目を差し替える。マテリアルとプロパティブロックの決定は
-        /// <see cref="BlockViewPool.Apply"/> に集約してある（プールが素材を知っている）。
+        /// マテリアルを差し替える。どのマテリアルを使うかは
+        /// <see cref="BlockMaterialCache"/> が決める（プールが素材を知っている）。
         /// </summary>
-        public void SetAppearance(Material material, MaterialPropertyBlock properties)
+        /// <remarks>
+        /// <b><see cref="MaterialPropertyBlock"/> は使わない。</b>SRP Batcher 有効時
+        /// （実測 <c>GraphicsSettings.useScriptableRenderPipelineBatching == true</c>）は
+        /// <c>UnityPerMaterial</c> プロパティの上書きが無効になり、色が反映されない。
+        /// 色はマテリアル自体に持たせる。
+        /// </remarks>
+        public void SetMaterial(Material material)
         {
             var renderer = Renderer;
             if (renderer == null) return;
 
             renderer.sharedMaterial = material;
-            renderer.SetPropertyBlock(properties);
+
+            // 以前に PropertyBlock が残っているビューを再利用しても色が二重にならないようにする。
+            renderer.SetPropertyBlock(null);
         }
     }
 }

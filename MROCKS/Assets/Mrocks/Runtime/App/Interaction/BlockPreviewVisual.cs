@@ -127,6 +127,8 @@ namespace Mrocks.App.Interaction
 
         private void OnDestroy()
         {
+            // マテリアルは HideAndDontSave なので明示的に破棄する。
+            _pool?.Materials?.Dispose();
             _pool = null;
             _handView = null;
             _handOutline = null;

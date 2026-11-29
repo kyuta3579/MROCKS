@@ -83,7 +83,7 @@ namespace Mrocks.App.World
                     plan.Frame.CellCenterToWorld(block.Cell, block.SizeCells),
                     Quaternion.Euler(0f, plan.Frame.YawDegrees, 0f),
                     GridFrame.ScaleFor(block.SizeCells),
-                    BlockAppearanceResolver.Resolve(block.Color, block.Alpha01)));
+                    BlockAppearanceResolver.Resolve(block.Color, block.AlphaPercent)));
             }
 
             return plan;

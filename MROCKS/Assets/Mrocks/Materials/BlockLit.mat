@@ -8,7 +8,7 @@ Material:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: BlockLit
-  m_Shader: {fileID: 4800000, guid: e1b734cb95fa288408401d3b5c6167db, type: 3}
+  m_Shader: {fileID: 4800000, guid: 2243acd81c91c4e6087763023b142542, type: 3}
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords: []
@@ -32,7 +32,9 @@ Material:
     - _EnvironmentDepthBias: 0
     - _Glossiness: 0.25
     - _Metallic: 0
+    - _Smoothness: 0.25
     m_Colors:
+    - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
     - _Color: {r: 1, g: 1, b: 1, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

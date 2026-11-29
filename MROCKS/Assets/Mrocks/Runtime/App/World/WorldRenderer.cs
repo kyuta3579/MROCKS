@@ -84,6 +84,8 @@ namespace Mrocks.App.World
         private void OnDestroy()
         {
             // 借りたビューは自分の子なので、Destroy に任せる（プール側の参照だけ切る）。
+            // マテリアルは HideAndDontSave なので明示的に破棄する。
+            _pool?.Materials?.Dispose();
             _pool = null;
         }
 

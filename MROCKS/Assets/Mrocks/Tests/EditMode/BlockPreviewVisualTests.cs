@@ -293,32 +293,27 @@ namespace Mrocks.Tests.EditMode
         // ヘルパー
         // ------------------------------------------------------------------
 
-        /// <summary>ビューに適用された色（PropertyBlock）を読む。</summary>
+        /// <summary>ビューに適用された色（マテリアル）を読む。</summary>
         /// <remarks>
-        /// マテリアルによって色プロパティが違う（<c>OcclusionLit</c> は <c>_Color</c>、
-        /// Unlit 系は <c>_BaseColor</c>）。<b>シェーダ名で判定する</b>。
-        /// <c>HasProperty</c> では判定できない（URP Unlit は使われない
-        /// <c>[HideInInspector] _Color</c> を互換のために持っている・実測）。
+        /// <b>色は <see cref="MaterialPropertyBlock"/> ではなくマテリアルが持つ。</b>
+        /// SRP Batcher 有効時は PropertyBlock による <c>UnityPerMaterial</c> の上書きが
+        /// 無効になるため（全ブロックが白くなった不具合の原因）。
         /// </remarks>
         private static Color ReadAppliedColor(Transform view)
         {
             var renderer = view.GetComponent<MeshRenderer>();
             Assert.IsNotNull(renderer, $"{view.name}: MeshRenderer が無い");
 
-            var block = new MaterialPropertyBlock();
-            renderer.GetPropertyBlock(block);
-
             Material material = renderer.sharedMaterial;
             Assert.IsNotNull(material, $"{view.name}: マテリアルが無い");
 
-            // 本体は OcclusionLit（_Color）、輪郭は専用 Unlit 系（_BaseColor）。
-            // シェーダ名で判定する（URP Unlit は使わない互換 _Color を持たないので取り違えない）。
+            // 自前シェーダは本体・輪郭とも _BaseColor（URP の慣習）。
             string property = material.shader != null
                               && material.shader.name == Mrocks.App.World.BlockMaterials.LitShaderName
                 ? Mrocks.App.World.BlockViewPool.LitColorProperty
                 : Mrocks.App.World.BlockViewPool.UnlitColorProperty;
 
-            return block.GetColor(property);
+            return material.GetColor(property);
         }
 
         /// <summary>ビューに適用された α を読む（本体・輪郭のどちらにも使う）。</summary>
