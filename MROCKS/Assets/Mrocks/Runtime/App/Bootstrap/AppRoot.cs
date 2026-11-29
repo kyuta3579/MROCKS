@@ -113,6 +113,12 @@ namespace Mrocks.App.Bootstrap
         private IOcclusionProvider _occlusionProvider;
         private IAppLifecycleSource _lifecycle;
 
+        /// <summary><see cref="SetSession"/> で購読したセッション（解除先を間違えないため保持）。</summary>
+        private WorldSession _dirtySubscribedSession;
+
+        /// <summary>起動時のオートセーブ復元の通知を 1 回だけ出すためのフラグ。</summary>
+        private bool _autosavePromptShown;
+
         /// <summary>起動時の初期化に成功したか（保存ディレクトリが作れたか）。</summary>
         public bool IsInitialized { get; private set; }
 
@@ -276,13 +282,19 @@ namespace Mrocks.App.Bootstrap
         /// 起動時に復旧ファイルがあればトーストで知らせる。
         /// <b>自動では復元しない</b>（設計 03 §5.3 の W-7。ユーザーの明示操作にする）。
         /// </summary>
+        /// <remarks>
+        /// <b>失敗しても何も言わない。</b>オートセーブは「あると嬉しい」控えなので、
+        /// 読めないことをユーザーへ報告する価値が無い（破損は次回の保存で上書きされる）。
+        /// </remarks>
         public bool TryNotifyAutosave(string worldId)
         {
             if (_repository == null || string.IsNullOrEmpty(worldId)) return false;
             if (!_repository.TryLoadAutosave(worldId, out WorldData autosaved)) return false;
 
-            ShowToast($"前回の変更が自動保存されています（ブロック {autosaved.BlockCount} 個）。" +
-                      "保存済みを読み込むと反映できます。");
+            // 「保存済みを読み込むと反映できます」は嘘だった（LoadRequestedWorld は worlds/*.json しか読まない）。
+            // 実際の復元導線は起動時の確認ダイアログ 1 本にした（レビュー N-3）。
+            ShowToast($"前回の未保存の変更が自動保存されています（ブロック {autosaved.BlockCount} 個）。" +
+                      "「復元する」で編集を続けられます。");
             return true;
         }
 
@@ -298,6 +310,8 @@ namespace Mrocks.App.Bootstrap
             _stateMachine.QuitRequested += OnQuitRequested;
             _stateMachine.OriginResetApproved += OnOriginResetApproved;
             _stateMachine.DiscardApproved += OnDiscardApproved;
+            _stateMachine.RestoreAutosaveApproved += OnRestoreAutosaveApproved;
+            _stateMachine.RestoreAutosaveDeclined += OnRestoreAutosaveDeclined;
         }
 
         private void UnsubscribeStateMachine()
@@ -310,6 +324,8 @@ namespace Mrocks.App.Bootstrap
             _stateMachine.QuitRequested -= OnQuitRequested;
             _stateMachine.OriginResetApproved -= OnOriginResetApproved;
             _stateMachine.DiscardApproved -= OnDiscardApproved;
+            _stateMachine.RestoreAutosaveApproved -= OnRestoreAutosaveApproved;
+            _stateMachine.RestoreAutosaveDeclined -= OnRestoreAutosaveDeclined;
         }
 
         private void OnStateChanged(AppState from, AppState to)
@@ -338,12 +354,17 @@ namespace Mrocks.App.Bootstrap
 
                 case AppState.Saving:
                     // パネルは編集モードのまま。結果は StatusBanner で知らせる。
+                    if (_placement != null) _placement.IsEnabled = false;
                     break;
 
                 case AppState.Quitting:
                     ShowAllPanels(false);
                     break;
             }
+
+            // 状態が変わったら、フォーカスゲート側の配置許可も追従させる（レビュー N-1）。
+            // ゲートは開けたまま配置だけを止める/再開する。
+            if (_inputFocusGate != null) _inputFocusGate.RefreshPlacementPermission();
         }
 
         // ------------------------------------------------------------------
@@ -355,9 +376,11 @@ namespace Mrocks.App.Bootstrap
             // 編集モードから戻ってきたなら、編集していたワールドを手放す。
             if (from == AppState.WorldEditing || from == AppState.Saving)
             {
-                if (_placement != null) _placement.Session = null;
+                // 旧セッションの購読を必ず外す（レビュー N-4）。SetSession(null, ...) で
+                // UnsavedChangesWatcher 側も旧セッションを手放す。
+                SetSession(null, _repository);
+
                 if (_worldRenderer != null) _worldRenderer.Render(null);
-                _session = null;
             }
 
             if (_startupPanel != null)
@@ -379,9 +402,83 @@ namespace Mrocks.App.Bootstrap
 
             if (_worldRenderer != null) _worldRenderer.SetGridVisible(false);
 
-            // 復旧ファイルの通知（設計 03 §5.3 の W-7）。自動復元はしない。
-            NotifyPendingAutosaves();
+            // 復旧ファイルがあれば「復元しますか？」を出す（設計 03 §5.3 の W-7。自動復元はしない）。
+            PromptRestoreAutosaveIfAny();
         }
+
+        /// <summary>
+        /// 起動時にオートセーブがあれば <see cref="ConfirmReason.RestoreAutosave"/> の確認を出す。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>1 回だけ出す。</b>編集モードから戻るたびに聞き直すと、ユーザーが「復元しない」を
+        /// 選んだ直後にまた同じ問いが出る。起動時の 1 回に限る。
+        /// </para>
+        /// <para>
+        /// <b>複数件あれば最新 1 件を提示する。</b>ワールドは 1 つしか開けないので、
+        /// 候補を並べても選びようがない。他は次回以降に残る（「復元しない」で消えるのも 1 件だけ）。
+        /// </para>
+        /// </remarks>
+        private void PromptRestoreAutosaveIfAny()
+        {
+            if (_autosavePromptShown || _repository == null || _stateMachine == null) return;
+
+            string autosaveWorldId = FindLatestAutosaveWorldId();
+            if (string.IsNullOrEmpty(autosaveWorldId)) return;
+
+            // 状態機械が受け付けない（Boot のまま / 確認中）なら、ここでは何もしない。
+            // フラグは立てないので、次に StartupMenu へ入ったときに再試行される。
+            _autosavePromptShown = _stateMachine.RequestRestoreAutosave(autosaveWorldId);
+        }
+
+        /// <summary>オートセーブのうち最も新しい 1 件のワールド ID。無ければ null。</summary>
+        private string FindLatestAutosaveWorldId()
+        {
+            if (_repository == null) return null;
+
+            string directory = _repository.AutosaveDirectory;
+            if (!System.IO.Directory.Exists(directory)) return null;
+
+            string[] files;
+            try
+            {
+                files = System.IO.Directory.GetFiles(directory, "*" + AutosaveExtension);
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning($"[MROCKS] オートセーブの一覧を読めませんでした: {e.Message}");
+                return null;
+            }
+
+            if (files.Length == 0) return null;
+
+            string latest = null;
+            System.DateTime latestTime = System.DateTime.MinValue;
+
+            for (int i = 0; i < files.Length; i++)
+            {
+                System.DateTime written;
+                try
+                {
+                    written = System.IO.File.GetLastWriteTimeUtc(files[i]);
+                }
+                catch (System.Exception)
+                {
+                    continue;
+                }
+
+                if (latest != null && written <= latestTime) continue;
+
+                string name = System.IO.Path.GetFileName(files[i]);
+                latest = name.Substring(0, name.Length - AutosaveExtension.Length);
+                latestTime = written;
+            }
+
+            return latest;
+        }
+
+        /// <summary>オートセーブの拡張子。<see cref="WorldRepository"/> と一致させる。</summary>
+        private const string AutosaveExtension = ".autosave.json";
 
         private void EnterWorldEditing()
         {
@@ -390,8 +487,9 @@ namespace Mrocks.App.Bootstrap
             if (_toolPanel != null) _toolPanel.SetVisible(true);
 
             // 編集モードでは配置を有効化し、レイを通す。
-            if (_placement != null) _placement.IsEnabled = true;
-            if (_router != null) _router.SetInputEnabled(_inputFocusGate == null || _inputFocusGate.IsGateOpen);
+            // フォーカスが落ちている（Universal Menu 中など）なら通さない（レビュー N-1）。
+            if (_placement != null) _placement.IsEnabled = IsInputGateOpen;
+            if (_router != null) _router.SetInputEnabled(IsInputGateOpen);
 
             // グリッドは既定で出す（設計 01 §3.4 の「グリッド表示」トグルの初期値）。
             SetGridVisible(true);
@@ -463,8 +561,14 @@ namespace Mrocks.App.Bootstrap
             if (_stateMachine != null && _stateMachine.State == AppState.WorldEditing)
             {
                 if (_palettePanel != null) _palettePanel.SetVisible(true);
-                if (_router != null) _router.SetInputEnabled(_inputFocusGate == null || _inputFocusGate.IsGateOpen);
-                if (_placement != null) _placement.IsEnabled = true;
+                if (_router != null) _router.SetInputEnabled(IsInputGateOpen);
+                if (_placement != null) _placement.IsEnabled = IsInputGateOpen;
+            }
+            else if (_stateMachine != null && _stateMachine.State == AppState.StartupMenu)
+            {
+                // 起動メニューが背面（オートセーブの復元確認・終了確認）。UI 操作は通す。
+                if (_router != null) _router.SetInputEnabled(true);
+                if (_placement != null) _placement.IsEnabled = false;
             }
         }
 
@@ -488,10 +592,10 @@ namespace Mrocks.App.Bootstrap
                 ModifiedUtc = string.Empty
             };
 
-            _session = new WorldSession();
-            _session.BeginNew(world);
+            var session = new WorldSession();
+            session.BeginNew(world);
 
-            SyncSessionToConsumers();
+            SetSession(session, _repository);
             Log($"新規ワールドを作成しました: id={id} origin={world.Frame.Origin}");
         }
 
@@ -516,10 +620,10 @@ namespace Mrocks.App.Bootstrap
                 return;
             }
 
-            _session = new WorldSession();
-            _session.BeginLoaded(result.World);
+            var session = new WorldSession();
+            session.BeginLoaded(result.World);
 
-            SyncSessionToConsumers();
+            SetSession(session, _repository);
             _startupPanel?.ShowError(string.Empty);
             Log($"ワールドを読み込みました: id={worldId} blocks={result.World.BlockCount}");
 
@@ -590,6 +694,61 @@ namespace Mrocks.App.Bootstrap
             UpdateDirtyBadge();
         }
 
+        /// <summary>
+        /// オートセーブの復元が承認された。読込 → 編集モードへ。
+        /// </summary>
+        /// <remarks>
+        /// <b><see cref="WorldSession.BeginLoaded"/> ではなく <c>BeginLoaded</c> + 未保存扱い。</b>
+        /// オートセーブは「保存されていない変更」なので、<see cref="WorldSession.IsDirty"/> が
+        /// <c>false</c> のままだと終了時に警告が出ず、変更が黙って消える。読込後に
+        /// <c>NotifyWorldMutated</c> 相当の状態を作るため、保存済みスナップショットを空にして
+        /// dirty を立てる（<see cref="WorldSession.BeginRestored"/>）。
+        /// </remarks>
+        private void OnRestoreAutosaveApproved(string worldId)
+        {
+            if (_repository == null || string.IsNullOrEmpty(worldId))
+            {
+                Log("オートセーブの復元要求が空でした。");
+                return;
+            }
+
+            if (!_repository.TryLoadAutosave(worldId, out WorldData restored))
+            {
+                ShowToast("オートセーブを読み込めませんでした。破棄しました。");
+                _repository.DeleteAutosave(worldId, out _);
+                return;
+            }
+
+            SetSession(new WorldSession(), _repository);
+            _session.BeginRestored(restored);
+
+            // 復元した内容は「まだ保存していない」。復元したオートセーブはもう不要。
+            _repository.DeleteAutosave(worldId, out _);
+
+            if (_worldRenderer != null) _worldRenderer.Render(_session.World);
+
+            Log($"オートセーブを復元しました: id={worldId} blocks={restored.BlockCount}");
+
+            // 状態機械を編集モードへ進める（セッションは既に用意済み）。
+            _stateMachine.EnterEditingWithRestoredWorld();
+            ShowToast($"前回の変更を復元しました（ブロック {restored.BlockCount} 個・未保存）");
+        }
+
+        /// <summary>オートセーブの復元を拒否した。ファイルを消して二度と聞かない。</summary>
+        private void OnRestoreAutosaveDeclined(string worldId)
+        {
+            if (_repository == null || string.IsNullOrEmpty(worldId)) return;
+
+            if (_repository.DeleteAutosave(worldId, out string error))
+            {
+                Log($"オートセーブを破棄しました: id={worldId}");
+            }
+            else
+            {
+                Debug.LogWarning($"[MROCKS] オートセーブを削除できませんでした: id={worldId} {error}");
+            }
+        }
+
         private void OnDiscardApproved()
         {
             _session?.DiscardChanges();
@@ -619,6 +778,7 @@ namespace Mrocks.App.Bootstrap
                 _palettePanel.ColorChanged += OnPaletteColorChanged;
                 _palettePanel.BlockSizeChanged += OnPaletteSizeChanged;
                 _palettePanel.AlphaChanged += OnPaletteAlphaChanged;
+                _palettePanel.PlacementModeChanged += OnPalettePlacementModeChanged;
             }
 
             if (_toolPanel != null)
@@ -632,8 +792,8 @@ namespace Mrocks.App.Bootstrap
 
             if (_confirmDialog != null)
             {
-                _confirmDialog.SaveRequested += OnConfirmSave;
-                _confirmDialog.DiscardRequested += OnConfirmDiscard;
+                _confirmDialog.PrimaryRequested += OnConfirmPrimary;
+                _confirmDialog.SecondaryRequested += OnConfirmSecondary;
                 _confirmDialog.CancelRequested += OnConfirmCancel;
             }
 
@@ -680,10 +840,8 @@ namespace Mrocks.App.Bootstrap
 
         private void OnPaletteSizeChanged(Int3 sizeCells)
         {
-            if (_placement != null)
-            {
-                _placement.CurrentSizeCells = BlockPalettePanelView.ToUniformCells(sizeCells);
-            }
+            // 3 軸独立（ユーザー決定 2026-11-29）。最大値へ潰さない。
+            if (_placement != null) _placement.CurrentSizeCells = sizeCells;
         }
 
         private void OnPaletteAlphaChanged(int alphaPercent)
@@ -691,15 +849,46 @@ namespace Mrocks.App.Bootstrap
             if (_placement != null) _placement.CurrentAlphaPercent = alphaPercent;
         }
 
-        private void OnConfirmSave()
+        private void OnPalettePlacementModeChanged(PlacementMode mode)
         {
-            // 状態機械が Saving へ移り、成功後に Pending を実行する。
-            _stateMachine.ResolveConfirm(save: true, discard: false);
-            if (_stateMachine.State == AppState.Saving) SaveCurrentWorld();
+            if (_placement != null) _placement.Mode = mode;
         }
-        private void OnConfirmDiscard()
+
+        /// <summary>
+        /// 確認ダイアログの「主ボタン」。意味は <see cref="ConfirmDialogView.Reason"/> で決まる。
+        /// </summary>
+        /// <remarks>
+        /// <b>ここで <see cref="AppStateMachine.ResolveConfirm"/> を無条件に呼ばない。</b>
+        /// <c>ResetOrigin</c> の「実行」で呼ぶと状態機械が警告して無視し、ダイアログが開いたまま
+        /// 固まる（レビュー B-1 の実障害）。対応表 <see cref="ConfirmResponsePlanner"/> を通して
+        /// 理由ごとの承認メソッドへ振り分ける。
+        /// </remarks>
+        private void OnConfirmPrimary()
         {
-            _stateMachine.ResolveConfirm(save: false, discard: true);
+            ApplyConfirmDecision(ConfirmButton.Primary);
+        }
+
+        private void OnConfirmSecondary()
+        {
+            ApplyConfirmDecision(ConfirmButton.Secondary);
+        }
+
+        private void ApplyConfirmDecision(ConfirmButton button)
+        {
+            if (_stateMachine == null) return;
+
+            ConfirmReason? modal = _stateMachine.Modal;
+            if (!modal.HasValue) return;
+
+            // 振り分けは AppRoot と同じ実装（ConfirmDecisionApplier）を共有する。
+            // ここだけ別実装にすると、テストが本番を通らない（B-1 の再発を許す）。
+            ConfirmDecisionKind kind = ConfirmDecisionApplier.Apply(_stateMachine, modal.Value, button);
+
+            // 「保存して続行」だけは状態機械の外（ファイル書き込み）が残る。
+            if (kind == ConfirmDecisionKind.SaveAndContinue && _stateMachine.State == AppState.Saving)
+            {
+                SaveCurrentWorld();
+            }
         }
 
         private void OnConfirmCancel()
@@ -716,19 +905,37 @@ namespace Mrocks.App.Bootstrap
             if (_palettePanel == null || _placement == null) return;
 
             _placement.CurrentColor = _palettePanel.SelectedColor;
-            _placement.CurrentSizeCells = BlockPalettePanelView.ToUniformCells(_palettePanel.SizeCells);
+            _placement.CurrentSizeCells = _palettePanel.SizeCells;
             _placement.CurrentAlphaPercent = _palettePanel.AlphaPercent;
+            _placement.Mode = _palettePanel.SelectedPlacementMode;
         }
 
-        private void SyncSessionToConsumers()
+        /// <summary>
+        /// セッションを差し替え、<see cref="WorldSession.DirtyChanged"/> の購読を<b>旧セッションから</b>解除する。
+        /// </summary>
+        /// <remarks>
+        /// <b>旧セッションから外す（レビュー N-4）。</b>以前は新しいセッションへ <c>-=</c> していたため、
+        /// 旧セッションの購読が残り、<c>DiscardChanges</c> などで破棄済みのセッションが
+        /// バッジを更新し続けた。<see cref="UnsavedChangesWatcher.SetSession"/> も
+        /// <c>null</c> を受けて旧セッションを手放せる。
+        /// </remarks>
+        private void SetSession(WorldSession session, WorldRepository repository)
         {
-            if (_placement != null) _placement.Session = _session;
-            if (_unsavedChangesWatcher != null) _unsavedChangesWatcher.SetSession(_session, _repository);
-
-            if (_session != null)
+            if (_dirtySubscribedSession != null)
             {
-                _session.DirtyChanged -= UpdateDirtyBadge;
-                _session.DirtyChanged += UpdateDirtyBadge;
+                _dirtySubscribedSession.DirtyChanged -= UpdateDirtyBadge;
+                _dirtySubscribedSession = null;
+            }
+
+            _session = session;
+
+            if (_placement != null) _placement.Session = session;
+            if (_unsavedChangesWatcher != null) _unsavedChangesWatcher.SetSession(session, repository);
+
+            if (session != null)
+            {
+                session.DirtyChanged += UpdateDirtyBadge;
+                _dirtySubscribedSession = session;
             }
 
             ApplyPaletteToPlacement();
@@ -738,19 +945,6 @@ namespace Mrocks.App.Bootstrap
         private void UpdateDirtyBadge()
         {
             if (_toolPanel != null) _toolPanel.SetDirty(IsDirty);
-        }
-
-        private void NotifyPendingAutosaves()
-        {
-            if (_repository == null) return;
-
-            string[] candidates = System.IO.Directory.Exists(_repository.AutosaveDirectory)
-                ? System.IO.Directory.GetFiles(_repository.AutosaveDirectory, "*.autosave.json")
-                : System.Array.Empty<string>();
-
-            if (candidates.Length == 0) return;
-
-            ShowToast($"前回の変更が自動保存されています（{candidates.Length} 件）。保存済みを読み込むと反映できます。");
         }
 
         private WorldSummary[] ListWorlds()
@@ -871,11 +1065,16 @@ namespace Mrocks.App.Bootstrap
         /// <summary>テスト / 実行時の注入。生成済みのセッションとリポジトリを差し替える。</summary>
         public void InjectForTest(WorldSession session, WorldRepository repository)
         {
-            _session = session;
-
             if (repository != null) _repository = repository;
 
-            SyncSessionToConsumers();
+            SetSession(session, _repository);
         }
+
+        /// <summary>入力のゲートが開いているか（フォーカスあり）。</summary>
+        /// <remarks>
+        /// <b><see cref="InputFocusGate"/> が未設定なら「開いている」。</b>ゲートが無い環境
+        /// （テスト・別シーン）で入力を止めてしまうと何も操作できなくなる。
+        /// </remarks>
+        private bool IsInputGateOpen => _inputFocusGate == null || _inputFocusGate.IsGateOpen;
     }
 }

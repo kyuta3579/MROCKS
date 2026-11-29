@@ -216,24 +216,140 @@ namespace Mrocks.Tests.EditMode
         }
 
         // ------------------------------------------------------------------
-        // 削除（ユーザー承認済み）
+        // 積み上げ（ユーザー決定 2026-11-29 / レビュー B-2）
         // ------------------------------------------------------------------
 
-        /// <summary>配置済みブロックのヒットは「削除」として扱う（配置と競合させない）。</summary>
+        /// <summary>
+        /// <b>配置モードで既存ブロックの上面に当たったら、1 つ上のセルへ配置する</b>（削除しない）。
+        /// </summary>
+        /// <remarks>
+        /// <c>wants.md</c> の中核操作（Minecraft の積み上げ）。旧実装はこれを削除にしていたため、
+        /// 積もうとするとブロックが消えた（レビュー B-2）。
+        /// 床 1 個の上（cell=(0,0,0), size=(1,1,1)）に置いたブロックの上面は y=0.5。
+        /// </remarks>
         [Test]
-        public void Resolve_BlockHit_IsDeletion()
+        public void Resolve_BlockTopFace_PlacesOneCellAbove()
         {
-            _session.TryAddBlock(new BlockData(Int3.Zero, new Int3(1, 1, 1), BlockColorId.Green, 100), out _);
+            _session.TryAddBlock(
+                new BlockData(Int3.Zero, new Int3(1, 1, 1), BlockColorId.Green, 100), out _);
 
-            var ray = new Ray(new Vector3(0f, 1.5f, 0f), Vector3.forward);
+            // 真上から下向きのレイで、ブロックの上面 (0.25, 0.5, 0.25) に当たった。
+            var ray = new Ray(new Vector3(0.25f, 1.5f, 0.25f), Vector3.down);
+            PlacementProbe probe = PlacementProbe.Block(
+                new Vector3(0.25f, 0.5f, 0.25f), Vector3.up, blockIndex: 0);
 
             PlacementTarget target = BlockPlacementPlanner.Resolve(
-                ray, PlacementProbe.Block(new Vector3(0.25f, 0.25f, 0.25f), blockIndex: 0), _frame);
+                ray, probe, _frame, PlacementMode.Place);
+
+            Assert.AreEqual(PlacementTargetKind.BlockFace, target.Kind, "ブロック面への配置");
+            Assert.IsFalse(target.IsDeletion, "配置モードでは削除しない");
+            Assert.AreEqual(-1, target.ExistingBlockIndex, "削除対象は無い");
+            Assert.AreEqual(new Int3(0, 1, 0), target.Cell, "上面 → 1 つ上");
+            Assert.IsTrue(target.HasPlacement);
+
+            // 実際に積める（重複判定で弾かれない）。
+            Assert.IsTrue(
+                _session.TryAddBlock(
+                    new BlockData(target.Cell, new Int3(1, 1, 1), BlockColorId.Red, 100), out string reason),
+                reason);
+            Assert.AreEqual(2, _session.World.BlockCount, "消えずに 2 個になる");
+        }
+
+        /// <summary>既存ブロックの側面に当たったら横のセルへ配置する。</summary>
+        [Test]
+        public void Resolve_BlockSideFace_PlacesBeside()
+        {
+            // 原点側の面（z = 0 側）を外向き -Z から指す。
+            var ray = new Ray(new Vector3(0.25f, 0.25f, -1f), Vector3.forward);
+            PlacementProbe probe = PlacementProbe.Block(
+                new Vector3(0.25f, 0.25f, 0f), Vector3.back, blockIndex: 0);
+
+            PlacementTarget target = BlockPlacementPlanner.Resolve(
+                ray, probe, _frame, PlacementMode.Place);
+
+            Assert.AreEqual(PlacementTargetKind.BlockFace, target.Kind);
+            Assert.AreEqual(new Int3(0, 0, -1), target.Cell, "手前側の隣セル");
+            Assert.IsFalse(target.IsDeletion);
+        }
+
+        /// <summary>
+        /// <b>レイと法線の内積が正なら法線を反転する</b>（裏面ヒットで手前へずらさない）。
+        /// </summary>
+        [Test]
+        public void FacingNormal_FlipsWhenRayAndNormalAgree()
+        {
+            var ray = new Ray(new Vector3(0f, 1.5f, 0f), Vector3.down);
+
+            // 正しい上面ヒット: 法線 +Y、レイは -Y → 内積 -1（そのまま）。
+            Assert.AreEqual(Vector3.up, BlockPlacementPlanner.FacingNormal(ray, Vector3.up));
+
+            // 裏面ヒット（法線が下向き = レイと同じ向き）→ 反転して上向きに戻す。
+            Assert.AreEqual(Vector3.up, BlockPlacementPlanner.FacingNormal(ray, Vector3.down),
+                "レイと法線の内積が正なら反転する");
+        }
+
+        /// <summary>削除モードで既存ブロックに当たったら削除対象になる。</summary>
+        [Test]
+        public void Resolve_DeleteMode_BlockHit_IsDeletion()
+        {
+            var ray = new Ray(new Vector3(0f, 1.5f, 0f), Vector3.forward);
+            PlacementProbe probe = PlacementProbe.Block(
+                new Vector3(0.25f, 0.25f, 0.25f), Vector3.up, blockIndex: 3);
+
+            PlacementTarget target = BlockPlacementPlanner.Resolve(
+                ray, probe, _frame, PlacementMode.Delete);
 
             Assert.AreEqual(PlacementTargetKind.ExistingBlock, target.Kind);
             Assert.IsTrue(target.IsDeletion);
             Assert.IsFalse(target.HasPlacement, "削除は配置ではない");
-            Assert.AreEqual(0, target.ExistingBlockIndex);
+            Assert.AreEqual(3, target.ExistingBlockIndex);
+        }
+
+        /// <summary>削除モードで何も無いところを指しても何もしない（誤爆しない）。</summary>
+        [Test]
+        public void Resolve_DeleteMode_NoBlockHit_DoesNothing()
+        {
+            var ray = new Ray(new Vector3(0f, 1.5f, 0f), Vector3.forward);
+
+            // 床（ブロック以外）に当たった。
+            PlacementTarget surface = BlockPlacementPlanner.Resolve(
+                ray, PlacementProbe.Surface(new Vector3(0f, 0f, 2f), Vector3.up), _frame, PlacementMode.Delete);
+
+            Assert.AreEqual(PlacementTargetKind.None, surface.Kind, "削除モードで床を指しても何もしない");
+
+            // 何にも当たらなかった。
+            PlacementTarget miss = BlockPlacementPlanner.Resolve(
+                ray, PlacementProbe.Miss, _frame, PlacementMode.Delete);
+
+            Assert.AreEqual(PlacementTargetKind.None, miss.Kind, "削除モードでは床 / 空中へ配置しない");
+        }
+
+        /// <summary>既定のモードは配置（安全側）。旧来の「ヒット＝削除」に戻っていないこと。</summary>
+        [Test]
+        public void Resolve_DefaultsToPlace_NotDelete()
+        {
+            var ray = new Ray(new Vector3(0.25f, 1.5f, 0.25f), Vector3.down);
+            PlacementProbe probe = PlacementProbe.Block(
+                new Vector3(0.25f, 0.5f, 0.25f), Vector3.up, blockIndex: 0);
+
+            PlacementTarget target = BlockPlacementPlanner.Resolve(ray, probe, _frame);
+
+            Assert.IsFalse(target.IsDeletion, "既定は配置（引数省略で削除しない）");
+            Assert.AreEqual(PlacementTargetKind.BlockFace, target.Kind);
+        }
+
+        /// <summary>ブロック以外の面（床）は従来どおり当たった点をスナップする。</summary>
+        [Test]
+        public void Resolve_SurfaceHit_StaysOnSameCell()
+        {
+            var ray = new Ray(new Vector3(0f, 1.5f, 0f), Vector3.forward);
+
+            PlacementTarget target = BlockPlacementPlanner.Resolve(
+                ray, PlacementProbe.Surface(new Vector3(0f, 0f, 2.26f), Vector3.up), _frame,
+                PlacementMode.Place);
+
+            Assert.AreEqual(PlacementTargetKind.WorldSurface, target.Kind);
+            Assert.AreEqual(new Int3(0, 0, 4), target.Cell, "(0,0,2.26) → floor(2.26/0.5) = 4");
         }
 
         /// <summary>削除 → 再描画でブロックが減る（<see cref="WorldSession.TryRemoveBlockAt"/>）。</summary>

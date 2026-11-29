@@ -1,7 +1,9 @@
 namespace Mrocks.App.Lifecycle
 {
     using UnityEngine;
+    using Mrocks.App.Bootstrap;
     using Mrocks.App.Interaction;
+    using Mrocks.Core.Session;
     using Mrocks.Platform;
 
     /// <summary>
@@ -46,7 +48,30 @@ namespace Mrocks.App.Lifecycle
         [SerializeField, Tooltip("フォーカス喪失で見た目を隠すか")]
         private bool _hideVisualsOnFocusLost = true;
 
+        [Header("配置を許可する状態（設計 01 §3.1）")]
+        [SerializeField, Tooltip("状態機械。編集モード以外では配置を止める。未設定なら常に許可")]
+        private AppRoot _appRoot;
+
         private IAppLifecycleSource _source;
+
+        /// <summary>編集モードでないときに <see cref="BlockPlacementController.IsEnabled"/> を立ててよいか。</summary>
+        /// <remarks>
+        /// <b>レビュー N-1 の修正。</b>以前は「ゲートが開いた = 配置も有効」だったため、
+        /// 起動メニューや確認ダイアログ表示中にフォーカスが往復する（Universal Menu を開いて閉じる）と
+        /// 背面でブロックが置けた。<see cref="AppRoot"/> と同じ判断（状態機械を見る）をここにも入れる。
+        /// 判定本体は <see cref="PlacementGate"/>（純ロジック）にあり、EditMode で固定してある。
+        /// </remarks>
+        private bool AllowsPlacement
+        {
+            get
+            {
+                if (_placement == null) return false;
+                if (_appRoot == null || _appRoot.StateMachine == null) return true;
+
+                return PlacementGate.ShouldEnablePlacement(
+                    _appRoot.StateMachine.State, _appRoot.StateMachine.IsConfirming, isGateOpen: true);
+            }
+        }
         private bool _isGateOpen = true;
 
         /// <summary>入力が通っているか（フォーカスあり）。</summary>
@@ -75,6 +100,7 @@ namespace Mrocks.App.Lifecycle
 
             if (_router == null) _router = FindAnyObjectByType<BlockRayRouter>();
             if (_placement == null) _placement = FindAnyObjectByType<BlockPlacementController>();
+            if (_appRoot == null) _appRoot = FindAnyObjectByType<AppRoot>();
         }
 
         private void OnEnable()
@@ -102,9 +128,33 @@ namespace Mrocks.App.Lifecycle
             else CloseCount++;
 
             if (_router != null) _router.SetInputEnabled(isOpen);
-            if (_placement != null) _placement.IsEnabled = isOpen;
+
+            // 配置は「ゲートが開いている」だけでは許可しない（レビュー N-1）。
+            // 起動メニューや確認ダイアログ表示中にフォーカスが戻ると、背面でブロックが置けてしまう。
+            if (_placement != null) _placement.IsEnabled = isOpen && AllowsPlacement;
 
             SetVisualsActive(isOpen);
+        }
+
+        /// <summary>
+        /// 状態機械の遷移に合わせて配置の可否を更新する（<see cref="AllowsPlacement"/> の変化を反映）。
+        /// </summary>
+        /// <remarks>
+        /// <see cref="AppRoot"/> が状態を変えた直後に呼ぶ。ゲートは開けたまま、
+        /// 配置だけを止める/再開する。
+        /// </remarks>
+        public void RefreshPlacementPermission()
+        {
+            if (_placement == null) return;
+
+            bool allowed = PlacementGate.ShouldEnablePlacement(
+                _appRoot != null && _appRoot.StateMachine != null
+                    ? _appRoot.StateMachine.State
+                    : AppState.WorldEditing,
+                _appRoot != null && _appRoot.StateMachine != null && _appRoot.StateMachine.IsConfirming,
+                _isGateOpen);
+
+            if (_placement.IsEnabled != allowed) _placement.IsEnabled = allowed;
         }
 
         // ------------------------------------------------------------------

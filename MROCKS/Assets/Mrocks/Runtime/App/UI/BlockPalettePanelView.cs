@@ -4,6 +4,7 @@ namespace Mrocks.App.UI
     using System.Collections.Generic;
     using UnityEngine;
     using UnityEngine.UI;
+    using Mrocks.App.Interaction;
     using Mrocks.Core.Model;
     using Mrocks.Core.Spec;
 
@@ -13,8 +14,9 @@ namespace Mrocks.App.UI
     /// <remarks>
     /// <para>構成（設計 03 §3.3）:</para>
     /// <code>
-    /// 480x360 px
+    /// 480x400 px
     /// ├── Header "[MROCKS] ブロック"
+    /// ├── ModeGroup (配置 / 削除)   ← トリガーの意味
     /// ├── ColorGrid (3x3)          ← BlockColorId 順
     /// ├── SizeRows (X / Y / Z)     ← 6 段階の Toggle
     /// ├── AlphaRow                 ← Slider 0..100
@@ -28,9 +30,10 @@ namespace Mrocks.App.UI
     /// </para>
     /// <para>
     /// <b>サイズは X/Y/Z の 3 軸を独立に持つ。</b><c>wants.md</c> は「直方体」なので立方体に限らない。
-    /// <see cref="BlockPlacementController.CurrentSizeCells"/> は 1 辺しか持たないため、
     /// この View は <see cref="SizeCells"/>（<see cref="Int3"/>）を保持し、
-    /// <see cref="BlockSizeChanged"/> で外へ通知する。既定は全軸 <see cref="BlockSpec.MinCellsPerAxis"/>。
+    /// <see cref="BlockSizeChanged"/> でそのまま外へ通知する（<c>AppRoot</c> が
+    /// <c>BlockPlacementController.CurrentSizeCells</c>（<see cref="Int3"/>）へ流す）。
+    /// 3 軸の最大値へ潰す旧 <c>ToUniformCells</c> はユーザー決定（2026-11-29）で削除した。
     /// </para>
     /// <para>
     /// <b>Toggle は <see cref="ToggleGroup"/> で 3 グループ。</b>1 軸につき 1 つだけ選ばれる。
@@ -43,8 +46,8 @@ namespace Mrocks.App.UI
         /// <summary>パネルの幅（px）。設計 03 §3.2。</summary>
         public const float PanelWidth = 480f;
 
-        /// <summary>パネルの高さ（px）。設計 03 §3.2。</summary>
-        public const float PanelHeight = 360f;
+        /// <summary>パネルの高さ（px）。設計 03 §3.2。モードトグル 1 行ぶん 40px を足した。</summary>
+        public const float PanelHeight = 400f;
 
         /// <summary>手元 0.55m に置くので 1px = 0.6mm。</summary>
         protected override float PanelScale => 0.0006f;
@@ -58,7 +61,13 @@ namespace Mrocks.App.UI
         /// <summary>透明度（%）が変わった。</summary>
         public event Action<int> AlphaChanged;
 
+        /// <summary>配置 / 削除のモードが変わった（ユーザー決定 2026-11-29）。</summary>
+        public event Action<PlacementMode> PlacementModeChanged;
+
         private readonly List<Image> _swatches = new List<Image>(BlockSpec.ColorCount);
+
+        /// <summary>モードトグル（配置 / 削除）。順序は <see cref="PlacementMode"/> の値と同じ。</summary>
+        private readonly List<Toggle> _modeToggles = new List<Toggle>(2);
 
         /// <summary>軸ごとのトグル。</summary>
         private readonly List<Toggle>[] _axisToggles =
@@ -76,6 +85,7 @@ namespace Mrocks.App.UI
         private Int3 _sizeCells = new Int3(
             BlockSpec.MinCellsPerAxis, BlockSpec.MinCellsPerAxis, BlockSpec.MinCellsPerAxis);
         private int _alphaPercent = BlockSpec.MaxAlphaPercent;
+        private PlacementMode _placementMode = PlacementMode.Place;
 
         /// <summary>選択中の色。</summary>
         public BlockColorId SelectedColor => _selectedColor;
@@ -86,14 +96,55 @@ namespace Mrocks.App.UI
         /// <summary>選択中の透明度（%）。</summary>
         public int AlphaPercent => _alphaPercent;
 
+        /// <summary>選択中のトリガーの意味（配置 / 削除）。</summary>
+        public PlacementMode SelectedPlacementMode => _placementMode;
+
         /// <summary>色スウォッチの数（テスト用）。<see cref="BlockSpec.ColorCount"/> と一致する。</summary>
         public int SwatchCount => _swatches.Count;
 
         /// <summary>1 軸ぶんのトグル数（テスト用）。6 段階と一致する。</summary>
-        public int ToggleCountPerAxis => _axisToggles[0].Count;
+        public int ToggleCountPerAxis
+        {
+            get
+            {
+                EnsureBuilt();
+                return _axisToggles[0].Count;
+            }
+        }
+
+        /// <summary>
+        /// 軸（0=X / 1=Y / 2=Z）の <paramref name="index"/> 番目のトグル（テスト用）。
+        /// </summary>
+        public Toggle GetAxisToggle(int axis, int index)
+        {
+            EnsureBuilt();
+
+            if (axis < 0 || axis >= _axisToggles.Length) return null;
+
+            List<Toggle> toggles = _axisToggles[axis];
+            return index >= 0 && index < toggles.Count ? toggles[index] : null;
+        }
 
         /// <summary>透明度スライダー（テスト用）。</summary>
         public Slider AlphaSlider => _alphaSlider;
+
+        /// <summary>モードトグルの数（テスト用）。「配置」「削除」の 2 個。</summary>
+        /// <remarks>非アクティブで置かれたパネルは <c>Awake</c> が走らないので、ここで構築を促す。</remarks>
+        public int ModeToggleCount
+        {
+            get
+            {
+                EnsureBuilt();
+                return _modeToggles.Count;
+            }
+        }
+
+        /// <summary>モードトグルのひとつ（テスト用）。</summary>
+        public Toggle GetModeToggle(int index)
+        {
+            EnsureBuilt();
+            return index >= 0 && index < _modeToggles.Count ? _modeToggles[index] : null;
+        }
 
         /// <summary>色グリッドの 1 マスの大きさ（px）。</summary>
         private const float SwatchSize = 40f;
@@ -110,8 +161,14 @@ namespace Mrocks.App.UI
         /// <summary>サイズ行の間隔（px）。</summary>
         private const float SizeRowGap = 5f;
 
+        /// <summary>モードトグルの上端（px）。ヘッダーの下。</summary>
+        private const float ModesTop = 44f;
+
+        /// <summary>モードトグルの高さ（px）。</summary>
+        private const float ModesHeight = 30f;
+
         /// <summary>色グリッドの上端（px）。ヘッダーの下。</summary>
-        private const float ColorGridTop = 44f;
+        private const float ColorGridTop = ModesTop + ModesHeight + 8f;
 
         /// <summary>色グリッドの高さ（px）。</summary>
         private const float ColorGridHeight = ColorColumns * SwatchSize + (ColorColumns - 1) * SwatchGap;
@@ -148,6 +205,14 @@ namespace Mrocks.App.UI
             if (_alphaSlider != null) _alphaSlider.SetValueWithoutNotify(_alphaPercent);
         }
 
+        /// <summary>トリガーの意味（配置 / 削除）を UI 発火なしで設定する。</summary>
+        public void SetPlacementMode(PlacementMode mode)
+        {
+            EnsureBuilt();
+            _placementMode = mode;
+            RefreshModeSelection();
+        }
+
         // ------------------------------------------------------------------
         // 組み立て
         // ------------------------------------------------------------------
@@ -168,12 +233,85 @@ namespace Mrocks.App.UI
             Text header = UiFactory.CreateText(Body, "Header", "[MROCKS] ブロック", 24, TextAnchor.MiddleLeft);
             PlaceTop(header.rectTransform, 6f, 34f);
 
+            BuildModeToggles();
             BuildColorGrid();
             BuildSizeRows();
             BuildAlphaRow();
             BuildPreview();
 
             SetSelection(_selectedColor, _sizeCells, _alphaPercent);
+            RefreshModeSelection();
+        }
+
+        /// <summary>
+        /// 「配置 / 削除」のモードトグル（ユーザー決定 2026-11-29）。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>トリガーの意味をここで決める。</b>Minecraft の中核操作（積み上げ）と誤削除の回避を
+        /// 両立させるには「配置は常に配置、削除は明示的に選ぶ」しかない（レビュー B-2）。
+        /// </para>
+        /// <para>
+        /// <b>削除を選んだことが分かるよう色を変える。</b>危険な操作なので
+        /// <see cref="UiFactory.ErrorColor"/> を選択色に使う（うっかり削除を減らす）。
+        /// </para>
+        /// </remarks>
+        private void BuildModeToggles()
+        {
+            // PlacementMode の値（Place=0 / Delete=1）の順に並べる。
+            string[] labels = { "配置", "削除" };
+
+            const float gap = 8f;
+            float width = (PanelWidth - 24f - gap) * 0.5f;
+
+            var groupGo = new GameObject("ModeGroup", typeof(RectTransform));
+            groupGo.layer = UiFactory.UiLayer;
+            var groupRect = (RectTransform)groupGo.transform;
+            groupRect.SetParent(Body, false);
+            groupRect.anchorMin = new Vector2(0f, 1f);
+            groupRect.anchorMax = new Vector2(0f, 1f);
+            groupRect.pivot = new Vector2(0f, 1f);
+            groupRect.anchoredPosition = new Vector2(12f, -ModesTop);
+            groupRect.sizeDelta = new Vector2(PanelWidth - 24f, ModesHeight);
+
+            var toggleGroup = groupGo.AddComponent<ToggleGroup>();
+            toggleGroup.allowSwitchOff = false;
+
+            for (int i = 0; i < labels.Length; i++)
+            {
+                var mode = (PlacementMode)i;
+
+                Image image = UiFactory.CreatePanel(groupRect, "Mode_" + mode, UiFactory.ButtonColor);
+                RectTransform rect = image.rectTransform;
+                rect.anchorMin = new Vector2(0f, 0f);
+                rect.anchorMax = new Vector2(0f, 1f);
+                rect.pivot = new Vector2(0f, 0.5f);
+                rect.anchoredPosition = new Vector2(i * (width + gap), 0f);
+                rect.sizeDelta = new Vector2(width, 0f);
+
+                Text caption = UiFactory.CreateText(
+                    image.transform, "Label", labels[i], 18, TextAnchor.MiddleCenter);
+                RectTransform captionRect = caption.rectTransform;
+                captionRect.anchorMin = Vector2.zero;
+                captionRect.anchorMax = Vector2.one;
+                captionRect.offsetMin = Vector2.zero;
+                captionRect.offsetMax = Vector2.zero;
+
+                var toggle = image.gameObject.AddComponent<Toggle>();
+                toggle.targetGraphic = image;
+                toggle.graphic = null;   // 背景色で選択を表す（サイズのトグルと同じ流儀）。
+                toggle.group = toggleGroup;
+                toggle.isOn = false;
+
+                PlacementMode captured = mode;
+                toggle.onValueChanged.AddListener(isOn =>
+                {
+                    if (!isOn) return;
+                    OnModePressed(captured);
+                });
+
+                _modeToggles.Add(toggle);
+            }
         }
 
         /// <summary>9 色のスウォッチを 3×3 に並べる（<see cref="BlockColorId"/> 順）。</summary>
@@ -379,6 +517,13 @@ namespace Mrocks.App.UI
             BlockSizeChanged?.Invoke(_sizeCells);
         }
 
+        private void OnModePressed(PlacementMode mode)
+        {
+            _placementMode = mode;
+            RefreshModeSelection();
+            PlacementModeChanged?.Invoke(mode);
+        }
+
         // ------------------------------------------------------------------
         // 表示更新
         // ------------------------------------------------------------------
@@ -399,6 +544,25 @@ namespace Mrocks.App.UI
             SetAxisToggles(0, _sizeCells.X);
             SetAxisToggles(1, _sizeCells.Y);
             SetAxisToggles(2, _sizeCells.Z);
+        }
+
+        private void RefreshModeSelection()
+        {
+            for (int i = 0; i < _modeToggles.Count; i++)
+            {
+                var mode = (PlacementMode)i;
+                bool on = mode == _placementMode;
+
+                _modeToggles[i].SetIsOnWithoutNotify(on);
+
+                if (_modeToggles[i].targetGraphic is Image image)
+                {
+                    // 削除は危険操作なので、選ばれている間は警告色（うっかり削除を減らす）。
+                    image.color = !on
+                        ? UiFactory.ButtonColor
+                        : mode == PlacementMode.Delete ? UiFactory.ErrorColor : UiFactory.SelectedColor;
+                }
+            }
         }
 
         private void SetAxisToggles(int axis, int cells)
@@ -447,19 +611,5 @@ namespace Mrocks.App.UI
                 Mathf.Clamp(cells.Y, BlockSpec.MinCellsPerAxis, BlockSpec.MaxCellsPerAxis),
                 Mathf.Clamp(cells.Z, BlockSpec.MinCellsPerAxis, BlockSpec.MaxCellsPerAxis));
         }
-
-        /// <summary>
-        /// 軸ごとのセル数を <see cref="BlockPlacementController"/> が受け取れる形へ潰す。
-        /// </summary>
-        /// <remarks>
-        /// <c>BlockPlacementController.CurrentSizeCells</c> は 1 辺（立方体）しか持たない。
-        /// MVP では 3 軸のうち最大のものを代表値として使う（直方体は <c>BlockData.SizeCells</c> で
-        /// 表現できるが、配置コントローラの API は Phase 4-B で確定済みのため変更しない）。
-        /// </remarks>
-        public static int ToUniformCells(Int3 sizeCells)
-            => Mathf.Clamp(
-                Mathf.Max(sizeCells.X, Mathf.Max(sizeCells.Y, sizeCells.Z)),
-                BlockSpec.MinCellsPerAxis,
-                BlockSpec.MaxCellsPerAxis);
     }
 }

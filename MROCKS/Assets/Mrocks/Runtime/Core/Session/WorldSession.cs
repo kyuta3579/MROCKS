@@ -61,6 +61,46 @@ namespace Mrocks.Core.Session
         }
 
         /// <summary>
+        /// 復旧用オートセーブから復元して開始する。<b><see cref="IsDirty"/> は true から始まる。</b>
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>なぜ <see cref="BeginLoaded"/> と分けるか:</b>オートセーブは「保存されていない変更」そのもの。
+        /// 復元直後に <see cref="IsDirty"/> が false だと、終了・離脱時に警告が出ず、
+        /// <b>復元した内容が黙って失われる</b>（レビュー N-3 の延長にある穴）。
+        /// </para>
+        /// <para>
+        /// 実装は「保存済みスナップショットを空のワールドとして記録し、現状と比較させる」だけ。
+        /// 指紋方式（設計 02 §4）をそのまま使い、特別な <c>_isDirty = true</c> の強制はしない。
+        /// <b>ブロック 0 個のワールドを復元した場合は dirty にならない</b>が、それで正しい
+        /// （保存すべき内容が無い）。
+        /// </para>
+        /// </remarks>
+        public void BeginRestored(WorldData world)
+        {
+            if (world == null) throw new ArgumentNullException(nameof(world));
+
+            World = world;
+            World.Blocks ??= new System.Collections.Generic.List<BlockData>();
+            IsNew = false;
+
+            // 保存時点 = 「同じ ID・同じ Frame でブロックが空」。
+            // 復元した内容と必ず差が出るので IsDirty = true になる（ブロック 0 個なら false のまま）。
+            _savedSnapshot = new WorldData
+            {
+                Id = world.Id,
+                DisplayName = world.DisplayName,
+                Frame = world.Frame,
+                Blocks = new System.Collections.Generic.List<BlockData>(),
+                CreatedUtc = world.CreatedUtc,
+                ModifiedUtc = world.ModifiedUtc
+            };
+
+            _savedFingerprint = RecalculateFingerprintOf(_savedSnapshot);
+            AfterMutation();
+        }
+
+        /// <summary>
         /// ブロックを追加する。仕様外・上限超過・同一領域の重複は拒否する（I5）。
         /// </summary>
         /// <remarks>
@@ -197,18 +237,24 @@ namespace Mrocks.Core.Session
             DirtyChanged?.Invoke();
         }
 
-        private ulong RecalculateFingerprint()
+        private ulong RecalculateFingerprint() => RecalculateFingerprintOf(World);
+
+        /// <summary>
+        /// 指定ワールドの指紋。<see cref="BeginRestored"/> が「保存時点」の仮想ワールドを
+        /// 測るために、対象を引数で受ける版を用意する。
+        /// </summary>
+        private static ulong RecalculateFingerprintOf(WorldData world)
         {
             ulong hash = FnvOffsetBasis;
 
-            if (World == null) return hash;
+            if (world == null) return hash;
 
-            hash = HashInt(hash, FloatToBits(World.Frame.Origin.x));
-            hash = HashInt(hash, FloatToBits(World.Frame.Origin.y));
-            hash = HashInt(hash, FloatToBits(World.Frame.Origin.z));
-            hash = HashInt(hash, FloatToBits(World.Frame.YawDegrees));
+            hash = HashInt(hash, FloatToBits(world.Frame.Origin.x));
+            hash = HashInt(hash, FloatToBits(world.Frame.Origin.y));
+            hash = HashInt(hash, FloatToBits(world.Frame.Origin.z));
+            hash = HashInt(hash, FloatToBits(world.Frame.YawDegrees));
 
-            var blocks = World.Blocks;
+            var blocks = world.Blocks;
             if (blocks != null)
             {
                 hash = HashInt(hash, blocks.Count);

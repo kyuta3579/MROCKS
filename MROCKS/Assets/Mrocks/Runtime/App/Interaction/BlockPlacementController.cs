@@ -17,14 +17,15 @@ namespace Mrocks.App.Interaction
     /// <item><description><c>ActivePrimary</c> を取得。null ならプレビュー非表示で終了</description></item>
     /// <item><description><c>IsOverUI</c> が true ならプレビュー非表示で終了</description></item>
     /// <item><description><c>RaycastHit</c> を取得（コライダー → 床平面 → 空中の順）</description></item>
-    /// <item><description><c>cell = GridSnapper.SnapMinCell(frame, hitPoint, clampToFloor: true)</c></description></item>
+    /// <item><description><c>cell = GridSnapper.SnapMinCell(frame, hitPoint + normal * ε, clampToFloor: true)</c></description></item>
     /// <item><description>プレビューを更新</description></item>
     /// <item><description><c>router.TryConsumePlacementTrigger</c> が true なら配置 / 削除</description></item>
     /// </list>
     /// <para>
-    /// <b>削除（ユーザー承認済み）:</b> ヒットしたのが配置済みブロックなら削除、そうでなければ配置。
-    /// 配置と同一トリガーで競合しないよう、優先順位は「削除 &gt; 配置」の 1 本にする
-    /// （<see cref="BlockPlacementPlanner"/>）。
+    /// <b>トリガーの意味は <see cref="Mode"/> が決める（ユーザー決定 2026-11-29）。</b>
+    /// <c>wants.md</c> の中核操作は「積み上げ」なので、<b>配置モードでは既存ブロックに当たっても
+    /// 削除しない</b>。当たった面の隣のセルへ置く。削除はパレットで「削除」を選んだときだけ
+    /// （旧実装は常に削除で、積むと既存ブロックが消えた = レビュー B-2）。
     /// </para>
     /// <para>
     /// <b>判定は <see cref="BlockPlacementPlanner"/>（純ロジック）に追い出してある。</b>
@@ -52,8 +53,14 @@ namespace Mrocks.App.Interaction
         private WorldRenderer _worldRenderer;
 
         [Header("現在のブロック（Phase 4-C のパレット UI が更新する）")]
-        [SerializeField, Range(BlockSpec.MinCellsPerAxis, BlockSpec.MaxCellsPerAxis), Tooltip("1 辺のセル数（0.5m 刻み）")]
-        private int _currentSizeCells = BlockSpec.MinCellsPerAxis;
+        [SerializeField, Tooltip("X 軸のセル数（0.5m 刻み）")]
+        private int _currentSizeX = BlockSpec.MinCellsPerAxis;
+
+        [SerializeField, Tooltip("Y 軸のセル数（0.5m 刻み）")]
+        private int _currentSizeY = BlockSpec.MinCellsPerAxis;
+
+        [SerializeField, Tooltip("Z 軸のセル数（0.5m 刻み）")]
+        private int _currentSizeZ = BlockSpec.MinCellsPerAxis;
 
         [SerializeField, Tooltip("色")]
         private BlockColorId _currentColor = BlockColorId.Green;
@@ -64,6 +71,9 @@ namespace Mrocks.App.Interaction
         [Header("挙動")]
         [SerializeField, Tooltip("配置・削除を有効にするか")]
         private bool _isEnabled = true;
+
+        [SerializeField, Tooltip("トリガーの意味。パレットのモードトグルが切り替える")]
+        private PlacementMode _mode = PlacementMode.Place;
 
         [SerializeField, Tooltip("削除を許可するか（ユーザー承認済み）")]
         private bool _allowDeletion = true;
@@ -89,11 +99,24 @@ namespace Mrocks.App.Interaction
             set => _session = value;
         }
 
-        /// <summary>現在のブロック寸法（1 辺のセル数）。UI が更新する。</summary>
-        public int CurrentSizeCells
+        /// <summary>
+        /// 現在のブロック寸法（各軸のセル数）。UI が更新する。
+        /// </summary>
+        /// <remarks>
+        /// <b>3 軸独立。</b><c>wants.md</c> は「直方体」なので立方体に限らない（ユーザー決定 2026-11-29）。
+        /// 旧 <c>CurrentSizeCells: int</c>（1 辺）は削除した。各軸は
+        /// <see cref="BlockSpec.MinCellsPerAxis"/>..<see cref="BlockSpec.MaxCellsPerAxis"/> にクランプする。
+        /// </remarks>
+        public Int3 CurrentSizeCells
         {
-            get => _currentSizeCells;
-            set => _currentSizeCells = Mathf.Clamp(value, BlockSpec.MinCellsPerAxis, BlockSpec.MaxCellsPerAxis);
+            get => new Int3(_currentSizeX, _currentSizeY, _currentSizeZ);
+            set
+            {
+                Int3 clamped = ClampSize(value);
+                _currentSizeX = clamped.X;
+                _currentSizeY = clamped.Y;
+                _currentSizeZ = clamped.Z;
+            }
         }
 
         /// <summary>現在の色。UI が更新する。</summary>
@@ -110,6 +133,13 @@ namespace Mrocks.App.Interaction
             set => _currentAlphaPercent = Mathf.Clamp(value, BlockSpec.MinAlphaPercent, BlockSpec.MaxAlphaPercent);
         }
 
+        /// <summary>トリガーの意味（配置 / 削除）。パレットのモードトグルが更新する。</summary>
+        public PlacementMode Mode
+        {
+            get => _mode;
+            set => _mode = value;
+        }
+
         /// <summary>配置・削除を受け付けるか。</summary>
         public bool IsEnabled
         {
@@ -122,11 +152,9 @@ namespace Mrocks.App.Interaction
         {
             get
             {
-                int cells = Mathf.Clamp(_currentSizeCells, BlockSpec.MinCellsPerAxis, BlockSpec.MaxCellsPerAxis);
-
                 _spec ??= new BlockData();
                 _spec.Cell = Int3.Zero;
-                _spec.SizeCells = new Int3(cells, cells, cells);
+                _spec.SizeCells = ClampSize(CurrentSizeCells);
                 _spec.Color = _currentColor;
                 _spec.AlphaPercent = Mathf.Clamp(
                     _currentAlphaPercent, BlockSpec.MinAlphaPercent, BlockSpec.MaxAlphaPercent);
@@ -190,7 +218,7 @@ namespace Mrocks.App.Interaction
             // 手順 4〜5: 配置先セルを決めてプレビューを更新する。
             BlockData spec = CurrentSpec;
             PlacementTarget target = BlockPlacementPlanner.Resolve(
-                source.Ray, probe, frame, BlockPlacementPlanner.DefaultAirDistance);
+                source.Ray, probe, frame, _mode, BlockPlacementPlanner.DefaultAirDistance);
             LastTarget = target;
 
             // 近すぎるヒットは無視する（Depth API の有効距離 0.2m 対策・設計 03 §4.5）。
@@ -201,12 +229,15 @@ namespace Mrocks.App.Interaction
 
             if (tooClose) target = PlacementTarget.None;
 
+            // 削除モードでは配置プレビューを出さない（「ここに置く」と誤解させない）。
+            bool showPlacementPreview = target.HasPlacement && _mode == PlacementMode.Place;
+
             _preview?.Show(
                 source,
                 frame,
                 spec,
-                showPlacement: target.HasPlacement,
-                placementCell: target.HasPlacement ? target.Cell : Int3.Zero);
+                showPlacement: showPlacementPreview,
+                placementCell: showPlacementPreview ? target.Cell : Int3.Zero);
 
             // 手順 6: トリガー。UI 上なら消費だけして false が返る（BlockRaySelector の責務）。
             if (!_router.TryConsumePlacementTrigger(out IBlockRaySource triggered) || triggered == null) return;
@@ -215,7 +246,7 @@ namespace Mrocks.App.Interaction
             {
                 if (_logOperations)
                 {
-                    Debug.Log($"[MROCKS] 配置先がありませんでした（source={triggered.SourceId}）。");
+                    Debug.Log($"[MROCKS] 配置先がありませんでした（source={triggered.SourceId} mode={_mode}）。");
                 }
 
                 return;
@@ -271,8 +302,13 @@ namespace Mrocks.App.Interaction
 
         /// <summary>
         /// レイキャスト。<c>MrocksBlock</c> + <c>Default</c> のみ拾い、
-        /// 当たったのが配置済みブロックなら添字を返す（設計 03 §1.6 手順 4a）。
+        /// 当たったのが配置済みブロックなら添字と<b>面の法線</b>を返す（設計 03 §1.6 手順 4a）。
         /// </summary>
+        /// <remarks>
+        /// <b><c>hit.normal</c> を捨てない。</b>配置モードで「当たった面の隣」へ置くには法線が要る
+        /// （上面に当たったら積み上がる）。向きの正規化は
+        /// <see cref="BlockPlacementPlanner.FacingNormal"/> が行う。
+        /// </remarks>
         private PlacementProbe Probe(Ray ray)
         {
             if (!Physics.Raycast(
@@ -288,10 +324,10 @@ namespace Mrocks.App.Interaction
             BlockView view = hit.collider.GetComponentInParent<BlockView>();
             if (view != null && view.SourceIndex >= 0)
             {
-                return PlacementProbe.Block(hit.point, view.SourceIndex);
+                return PlacementProbe.Block(hit.point, hit.normal, view.SourceIndex);
             }
 
-            return PlacementProbe.Surface(hit.point);
+            return PlacementProbe.Surface(hit.point, hit.normal);
         }
 
         private void ResolveReferences()
@@ -299,6 +335,14 @@ namespace Mrocks.App.Interaction
             if (_router == null) _router = FindAnyObjectByType<BlockRayRouter>();
             if (_preview == null) _preview = FindAnyObjectByType<BlockPreviewVisual>();
             if (_worldRenderer == null) _worldRenderer = FindAnyObjectByType<WorldRenderer>();
+        }
+
+        private static Int3 ClampSize(Int3 size)
+        {
+            return new Int3(
+                Mathf.Clamp(size.X, BlockSpec.MinCellsPerAxis, BlockSpec.MaxCellsPerAxis),
+                Mathf.Clamp(size.Y, BlockSpec.MinCellsPerAxis, BlockSpec.MaxCellsPerAxis),
+                Mathf.Clamp(size.Z, BlockSpec.MinCellsPerAxis, BlockSpec.MaxCellsPerAxis));
         }
     }
 }

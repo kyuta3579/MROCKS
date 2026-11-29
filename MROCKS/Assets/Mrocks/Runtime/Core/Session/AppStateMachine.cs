@@ -35,7 +35,19 @@ namespace Mrocks.Core.Session
         QuitApplication,
 
         /// <summary>原点を再設定しようとした（破壊的だが未保存フラグとは無関係）。</summary>
-        ResetOrigin
+        ResetOrigin,
+
+        /// <summary>
+        /// 前回の復旧用オートセーブを復元するか尋ねる。設計 03 §5.3 の W-7。
+        /// </summary>
+        /// <remarks>
+        /// <b>起動直後（<see cref="AppState.StartupMenu"/>）にだけ出る。</b>
+        /// <see cref="ResetOrigin"/> と同じく「はい / いいえ」の 2 択で、
+        /// <see cref="ResolveConfirm"/>（保存 / 破棄）は使わない。
+        /// <see cref="AppStateMachine.ApproveRestoreAutosave"/> /
+        /// <see cref="AppStateMachine.CancelConfirm"/> で閉じる。
+        /// </remarks>
+        RestoreAutosave
     }
 
     /// <summary>確認ダイアログを閉じた後に実行する遷移。設計 01 §3.2 の「元の遷移先」。</summary>
@@ -89,6 +101,12 @@ namespace Mrocks.Core.Session
         /// </summary>
         public string RequestedWorldId { get; private set; }
 
+        /// <summary>
+        /// <see cref="ConfirmReason.RestoreAutosave"/> の対象ワールド ID。
+        /// 承認 / 拒否で消費される。実ファイルの読み書きは購読側（App）の責務。
+        /// </summary>
+        public string PendingAutosaveWorldId { get; private set; }
+
         /// <summary>確認ダイアログ表示中か（<see cref="Modal"/> の糖衣）。</summary>
         public bool IsConfirming => Modal.HasValue;
 
@@ -109,6 +127,17 @@ namespace Mrocks.Core.Session
 
         /// <summary>原点再設定が承認されたとき。既存ブロックの再配置は購読側の責務。</summary>
         public event Action OriginResetApproved;
+
+        /// <summary>
+        /// 復旧用オートセーブの復元が承認されたとき。対象ワールド ID は
+        /// <see cref="PendingAutosaveWorldId"/>（発火時点で取得できる）。読込は購読側の責務。
+        /// </summary>
+        public event Action<string> RestoreAutosaveApproved;
+
+        /// <summary>
+        /// 復旧用オートセーブを破棄すると決めたとき（拒否）。購読側がファイルを消す。
+        /// </summary>
+        public event Action<string> RestoreAutosaveDeclined;
 
         /// <summary>
         /// 変更の破棄が承認されたとき。保存せずに離脱・終了する経路でのみ発火する。
@@ -288,6 +317,30 @@ namespace Mrocks.Core.Session
         }
 
         /// <summary>
+        /// 起動時に復旧用オートセーブがあれば「復元しますか？」を開く。設計 03 §5.3 の W-7。
+        /// </summary>
+        /// <param name="worldId">オートセーブの対象ワールド ID。</param>
+        /// <returns>確認を開いたら <c>true</c>。状態が違う・ID が空なら <c>false</c>。</returns>
+        /// <remarks>
+        /// <b>自動では復元しない。</b>ユーザーの明示操作にする（W-7）。実際の読込は
+        /// <see cref="RestoreAutosaveApproved"/> の購読側が行う。
+        /// </remarks>
+        public bool RequestRestoreAutosave(string worldId)
+        {
+            if (string.IsNullOrEmpty(worldId))
+            {
+                Warn($"{nameof(RequestRestoreAutosave)}: worldId が空のため無視しました");
+                return false;
+            }
+
+            if (!CanRun(nameof(RequestRestoreAutosave), AppState.StartupMenu)) return false;
+
+            PendingAutosaveWorldId = worldId;
+            OpenConfirm(ConfirmReason.RestoreAutosave);
+            return true;
+        }
+
+        /// <summary>
         /// 離脱 / 終了の確認に対する回答。
         /// </summary>
         /// <param name="save">保存してから元の遷移先へ進む。<c>true</c> なら <c>Saving</c> を経由する。</param>
@@ -308,6 +361,13 @@ namespace Mrocks.Core.Session
             {
                 Warn($"{nameof(ResolveConfirm)}: {ConfirmReason.ResetOrigin} には使えません。" +
                      $"{nameof(ApproveResetOrigin)} か {nameof(CancelConfirm)} を使ってください");
+                return;
+            }
+
+            if (Modal.Value == ConfirmReason.RestoreAutosave)
+            {
+                Warn($"{nameof(ResolveConfirm)}: {ConfirmReason.RestoreAutosave} には使えません。" +
+                     $"{nameof(ApproveRestoreAutosave)} か {nameof(DeclineRestoreAutosave)} を使ってください");
                 return;
             }
 
@@ -368,6 +428,44 @@ namespace Mrocks.Core.Session
             OriginResetApproved?.Invoke();
         }
 
+        /// <summary>
+        /// <see cref="ConfirmReason.RestoreAutosave"/> を承認する。状態は背面のまま（<c>StartupMenu</c>）。
+        /// 実際の読込と <c>WorldEditing</c> への遷移は購読側の責務。
+        /// </summary>
+        public void ApproveRestoreAutosave()
+        {
+            if (Modal != ConfirmReason.RestoreAutosave)
+            {
+                Warn($"{nameof(ApproveRestoreAutosave)}: {ConfirmReason.RestoreAutosave} の確認が出ていないため無視しました");
+                return;
+            }
+
+            string worldId = PendingAutosaveWorldId;
+            PendingAutosaveWorldId = null;
+
+            CloseConfirm();
+            RestoreAutosaveApproved?.Invoke(worldId);
+        }
+
+        /// <summary>
+        /// <see cref="ConfirmReason.RestoreAutosave"/> を拒否する（オートセーブを捨てる）。
+        /// 状態は背面のまま。<b><see cref="CancelConfirm"/> との違いは「捨てる意思を通知する」こと。</b>
+        /// </summary>
+        public void DeclineRestoreAutosave()
+        {
+            if (Modal != ConfirmReason.RestoreAutosave)
+            {
+                Warn($"{nameof(DeclineRestoreAutosave)}: {ConfirmReason.RestoreAutosave} の確認が出ていないため無視しました");
+                return;
+            }
+
+            string worldId = PendingAutosaveWorldId;
+            PendingAutosaveWorldId = null;
+
+            CloseConfirm();
+            RestoreAutosaveDeclined?.Invoke(worldId);
+        }
+
         /// <summary>確認ダイアログを閉じる。状態は変えない（背面の状態へ戻るだけ）。</summary>
         public void CancelConfirm()
         {
@@ -378,7 +476,24 @@ namespace Mrocks.Core.Session
             }
 
             Pending = PendingAction.None;
+            PendingAutosaveWorldId = null;
             CloseConfirm();
+        }
+
+        /// <summary>
+        /// 復元したワールドで編集モードへ入る（<c>StartupMenu</c> → <c>WorldEditing</c>）。
+        /// </summary>
+        /// <remarks>
+        /// <see cref="RequestNewWorld"/> と同じ遷移だが、<b>セッションの生成は購読側が先に済ませる</b>
+        /// （<see cref="AppStateMachine"/> は <c>WorldSession</c> を持たない）。名前を分けて
+        /// 「オートセーブの復元経由」であることを呼び出し側で明示する。
+        /// </remarks>
+        public void EnterEditingWithRestoredWorld()
+        {
+            if (!CanRun(nameof(EnterEditingWithRestoredWorld), AppState.StartupMenu)) return;
+
+            RequestedWorldId = null;
+            Transition(AppState.WorldEditing);
         }
 
         // ------------------------------------------------------------------

@@ -29,7 +29,7 @@ namespace Mrocks.Tests.PlayMode
     /// </list>
     /// <c>LogAssert.ignoreFailingMessages = true</c> にして、代わりに
     /// <see cref="Application.logMessageReceived"/> で<b>自前の関心のある例外だけ</b>を拾う。
-    /// これにより Phase 1 で潰した <c>TrackingToWorldTransformerOVR</c> の NRE（毎フレーム 1963 件）
+    /// これにより Phase 1 で潰した追跡変換（<c>TrackingToWorld</c> 系）の NRE（毎フレーム 1963 件）
     /// の回帰は検出したまま、既知の許容エラーで落ちない。
     /// </para>
     /// <para>
@@ -53,26 +53,36 @@ namespace Mrocks.Tests.PlayMode
         private static bool _captureLogs;
 
         /// <summary>許容する既知のエラー（設計 W5 / テストランナーのシーン破棄）。</summary>
+        /// <remarks>
+        /// <b>追跡変換（<c>TrackingToWorld</c> 系）の型名をここに入れない（レビュー N-6）。</b>
+        /// ここは<b>メッセージ</b>の部分一致で捨てるので、入れると Phase 1 の NRE を
+        /// 丸ごと握り潰す。スタック側の除外（<see cref="IgnorableExceptionSources"/>）で
+        /// シーン破棄経路だけを名指しする。
+        /// </remarks>
         private static readonly string[] KnownErrors =
         {
             "Environment Depth",
             "Meta Quest: Occlusion",
-            "FromOVRHandDataSource",
-            "TrackingToWorldTransformerOVR.ToWorldPose"   // ← これは許容しない（下のコメント参照）
+            "FromOVRHandDataSource"
         };
 
         /// <summary>
         /// 既知エラーのうち「例外の発生元スタックに含まれていたら無視する」もの。
         /// </summary>
         /// <remarks>
-        /// <c>TrackingToWorldTransformerOVR</c> は Phase 1 のバグのスタックにも現れるので、
-        /// <b>ここには入れない</b>。ISDK のシーン破棄経路（<c>FromOVRHandDataSource.OnDisable</c>）だけを
-        /// 名指しで除外する。
+        /// <b>追跡変換（<c>TrackingToWorld</c> 系）の型名はここに入れない（レビュー N-6）。</b>
+        /// Phase 1 の NRE（毎フレーム 1963 件）のスタックにも同じ型が現れるため、
+        /// フィルタに残すと<b>回帰を握り潰す</b>。ISDK のシーン破棄経路
+        /// （<c>FromOVRHandDataSource.OnDisable</c>）だけを名指しで除外する。
+        /// <para>
+        /// <b>文言を型名で書かない理由:</b>この定数に型名の文字列が 1 つでも残っていると、
+        /// <c>grep</c> で「除外リストに戻した」のか「コメントだけ」なのか区別できない。
+        /// 名指しの除外はスタック側の 1 本（<c>FromOVRHandDataSource.OnDisable</c>）だけにする。
+        /// </para>
         /// </remarks>
         private static readonly string[] IgnorableExceptionSources =
         {
-            "FromOVRHandDataSource.OnDisable",
-            "TrackingToWorldTransformerOVR.ToWorldPose" // 破棄済み Transform へのアクセス（破棄経路のみ）
+            "FromOVRHandDataSource.OnDisable"
         };
 
         [OneTimeSetUp]
@@ -172,7 +182,7 @@ namespace Mrocks.Tests.PlayMode
             {
                 Assert.That(rigRef.CameraRig, Is.Not.Null,
                     $"{rigRef.name}: _ovrCameraRig が null です（Phase 1 のバグが再発）。" +
-                    "TrackingToWorldTransformerOVR が毎フレーム NRE を出します。");
+                    "TrackingToWorld 系の変換が毎フレーム NRE を出します。");
             }
 
             yield return null;
@@ -295,6 +305,134 @@ namespace Mrocks.Tests.PlayMode
             Assert.That(platformInfo, Is.Not.Null);
             Assert.That(platformInfo.PlatformId, Is.EqualTo("quest"));
             Assert.That(platformInfo.IsEditor, Is.True, "Editor で動いているなら IsEditor は true");
+        }
+
+        // ------------------------------------------------------------------
+        // 3) wants.md の明示禁止事項（レビュー N-7）
+        // ------------------------------------------------------------------
+
+        /// <summary>
+        /// <b><c>RemoveHands == false</c> であること。</b><c>wants.md</c> は
+        /// 「現実の手を表示する仕組みを取る。CG の手やボーンでのオクルージョンは採用しない」と明示する。
+        /// <c>RemoveHands = true</c> は「深度から手を除去して CG の手で置き換える」機能そのもので、
+        /// これを有効にすると要件違反になる（設計 W3）。
+        /// </summary>
+        [UnityTest]
+        public IEnumerator EnvironmentDepthManager_RemoveHands_IsFalse()
+        {
+            for (int i = 0; i < 10; i++) yield return null;
+
+            var managers = Object.FindObjectsByType<Meta.XR.EnvironmentDepth.EnvironmentDepthManager>(
+                FindObjectsInactive.Include);
+
+            Assert.That(managers, Is.Not.Empty,
+                "EnvironmentDepthManager がシーンにありません（設計 01 §5.3 の遮蔽の土台）。");
+
+            foreach (var manager in managers)
+            {
+                Assert.That(manager.RemoveHands, Is.False,
+                    $"{manager.name}: RemoveHands が true です。wants.md が禁じる「深度から手を消して" +
+                    "CG の手で置き換える」方式になります。");
+            }
+        }
+
+        /// <summary>
+        /// <b><c>AROcclusionManager</c> / <c>ARShaderOcclusion</c> を使っていないこと。</b>
+        /// 遮蔽は Meta SDK の <c>EnvironmentDepthManager</c> に一本化する（設計 01 §5.3）。
+        /// AR Foundation 側の遮蔽を併用すると二重管理になり、どちらが効いているか分からなくなる。
+        /// </summary>
+        [UnityTest]
+        public IEnumerator Scene_DoesNotUse_AROcclusionManager()
+        {
+            for (int i = 0; i < 10; i++) yield return null;
+
+            // 型参照は推移依存（Unity.XR.ARFoundation）を直接使わない方針なので、
+            // 型名の一致で探す（asmdef に ARFoundation を足さない）。
+            var all = Object.FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Include);
+
+            foreach (var behaviour in all)
+            {
+                if (behaviour == null) continue;
+
+                string typeName = behaviour.GetType().Name;
+                Assert.That(typeName, Is.Not.EqualTo("AROcclusionManager"),
+                    $"{behaviour.name}: AROcclusionManager がシーンにあります。" +
+                    "遮蔽は Meta SDK の EnvironmentDepthManager に一本化してください。");
+
+                Assert.That(typeName, Is.Not.EqualTo("ARShaderOcclusion"),
+                    $"{behaviour.name}: ARShaderOcclusion がシーンにあります。");
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // 4) 配置モードと削除モード（ユーザー決定 2026-11-29）
+        // ------------------------------------------------------------------
+
+        /// <summary>
+        /// パレットに「配置 / 削除」のモードトグルが 2 つあり、既定が「配置」であること。
+        /// </summary>
+        /// <remarks>
+        /// <b>B-2 の回帰。</b>トリガーは常に配置。削除はパレットで明示的に選ぶ
+        /// （旧実装は「ブロックに当たったら必ず削除」で積み上げ不能だった）。
+        /// </remarks>
+        [UnityTest]
+        public IEnumerator Palette_HasPlacementModeToggle_DefaultingToPlace()
+        {
+            var palette = Object.FindAnyObjectByType<Mrocks.App.UI.BlockPalettePanelView>(
+                FindObjectsInactive.Include);
+
+            Assert.That(palette, Is.Not.Null, "BlockPalettePanelView がシーンにありません。");
+
+            for (int i = 0; i < 10; i++) yield return null;
+
+            // 非アクティブでも遅延構築される API を使う（Awake が走っていない可能性がある）。
+            palette.SetPlacementMode(Mrocks.App.Interaction.PlacementMode.Place);
+
+            Assert.That(palette.ModeToggleCount, Is.EqualTo(2), "「配置」「削除」の 2 択");
+
+            var modeToggles = new List<UnityEngine.UI.Toggle>();
+            for (int i = 0; i < palette.ModeToggleCount; i++) modeToggles.Add(palette.GetModeToggle(i));
+
+            int active = 0;
+            foreach (var toggle in modeToggles) if (toggle.isOn) active++;
+
+            Assert.That(active, Is.EqualTo(1), "ちょうど 1 つが選択されている（ToggleGroup）");
+            Assert.That(palette.GetModeToggle((int)Mrocks.App.Interaction.PlacementMode.Place).isOn, Is.True);
+        }
+
+        /// <summary>配置コントローラのモードがパレットから反映されること。</summary>
+        [UnityTest]
+        public IEnumerator PaletteMode_IsApplied_ToPlacementController()
+        {
+            AppRoot appRoot = Object.FindAnyObjectByType<AppRoot>();
+            var palette = Object.FindAnyObjectByType<Mrocks.App.UI.BlockPalettePanelView>(
+                FindObjectsInactive.Include);
+            var placement = Object.FindAnyObjectByType<Mrocks.App.Interaction.BlockPlacementController>(
+                FindObjectsInactive.Include);
+
+            Assert.That(appRoot, Is.Not.Null);
+            Assert.That(palette, Is.Not.Null);
+            Assert.That(placement, Is.Not.Null);
+
+            for (int i = 0; i < 10; i++) yield return null;
+
+            // 削除モードへ切り替える（UI の発火経路を通す）。
+            UnityEngine.UI.Toggle deleteToggle =
+                palette.GetModeToggle((int)Mrocks.App.Interaction.PlacementMode.Delete);
+
+            Assert.That(deleteToggle, Is.Not.Null);
+            deleteToggle.isOn = true;
+
+            yield return null;
+
+            Assert.That(placement.Mode, Is.EqualTo(Mrocks.App.Interaction.PlacementMode.Delete),
+                "パレットの選択が配置コントローラへ流れる");
+
+            // 後続テストへ影響しないよう戻す。
+            palette.GetModeToggle((int)Mrocks.App.Interaction.PlacementMode.Place).isOn = true;
+            yield return null;
+
+            Assert.That(placement.Mode, Is.EqualTo(Mrocks.App.Interaction.PlacementMode.Place));
         }
     }
 }

@@ -23,9 +23,15 @@ namespace Mrocks.App.UI
     /// <c>AppRoot</c> が入力停止する（設計 03 §3.7）。
     /// </para>
     /// <para>
-    /// <b>「原点を再設定」だけは 2 択</b>（実行 / キャンセル）。設計 03 §5.6 の文言表に従い
-    /// <see cref="ConfirmReason"/> ごとにボタンの見出しを変える。<c>ResetOrigin</c> では
-    /// 「保存して続行」「破棄して続行」を隠し、「実行」を出す。
+    /// <b>「原点を再設定」「オートセーブの復元」は 2 択</b>（主ボタン / 副ボタン / キャンセル）。
+    /// 設計 03 §5.6 の文言表に従い <see cref="ConfirmReason"/> ごとにボタンの見出しを変える。
+    /// </para>
+    /// <para>
+    /// <b>この View は状態機械を知らない。</b>押されたのが「主ボタン / 副ボタン / キャンセル」の
+    /// どれかだけを event で通知する。それが保存なのか原点再設定なのかは
+    /// <see cref="ConfirmReason"/> と <c>Mrocks.App.UI.ConfirmResponsePlanner</c> を見て
+    /// <c>AppRoot</c> が決める。<c>ResetOrigin</c> で「実行」を押したときに
+    /// <c>ResolveConfirm</c>（保存 / 破棄用）を呼んでダイアログが固まる事故を防ぐ。
     /// </para>
     /// <para>
     /// <b>文言はここに集約する。</b>呼び出し側（<c>AppRoot</c>）は理由だけを渡す。
@@ -43,18 +49,18 @@ namespace Mrocks.App.UI
         /// <summary>目の前 0.7m に強制配置するので 1px = 0.9mm（視角 29°）。</summary>
         protected override float PanelScale => 0.0009f;
 
-        /// <summary>「保存して続行」（<c>ResetOrigin</c> では「実行」）。</summary>
-        public event Action SaveRequested;
+        /// <summary>主ボタンが押された。意味は <see cref="Reason"/> で決まる。</summary>
+        public event Action PrimaryRequested;
 
-        /// <summary>「破棄して続行」（<c>ResetOrigin</c> では出さない）。</summary>
-        public event Action DiscardRequested;
+        /// <summary>副ボタンが押された。意味は <see cref="Reason"/> で決まる。</summary>
+        public event Action SecondaryRequested;
 
         /// <summary>「キャンセル」。</summary>
         public event Action CancelRequested;
 
         private Text _message;
-        private Button _saveButton;
-        private Button _discardButton;
+        private Button _primaryButton;
+        private Button _secondaryButton;
         private Button _cancelButton;
         private ConfirmReason _reason = ConfirmReason.LeaveWorldEditing;
 
@@ -64,8 +70,21 @@ namespace Mrocks.App.UI
         /// <summary>メッセージ本文（テスト用）。</summary>
         public string MessageText => _message != null ? _message.text : string.Empty;
 
-        /// <summary>「破棄して続行」が見えているか（テスト用）。</summary>
-        public bool IsDiscardVisible => _discardButton != null && _discardButton.gameObject.activeSelf;
+        /// <summary>主ボタンの見出し（テスト用）。</summary>
+        public string PrimaryLabel
+            => _primaryButton != null ? _primaryButton.GetComponentInChildren<Text>().text : string.Empty;
+
+        /// <summary>主ボタン（テスト用・<see cref="InvokePrimary"/> 経由で押す）。</summary>
+        public Button PrimaryButton => _primaryButton;
+
+        /// <summary>副ボタン（テスト用）。</summary>
+        public Button SecondaryButton => _secondaryButton;
+
+        /// <summary>キャンセルボタン（テスト用）。</summary>
+        public Button CancelButton => _cancelButton;
+
+        /// <summary>副ボタンが見えているか（テスト用）。</summary>
+        public bool IsSecondaryVisible => _secondaryButton != null && _secondaryButton.gameObject.activeSelf;
 
         /// <summary>
         /// 理由に応じた文言とボタン構成へ切り替える。<c>AppRoot</c> が
@@ -76,15 +95,51 @@ namespace Mrocks.App.UI
             EnsureBuilt();
             _reason = reason;
 
-            bool isReset = reason == ConfirmReason.ResetOrigin;
-
             _message.text = MessageFor(reason);
-            _saveButton.GetComponentInChildren<Text>().text = isReset ? "実行" : "保存して終了";
-            _discardButton.GetComponentInChildren<Text>().text = "保存せずに終了";
+            _primaryButton.GetComponentInChildren<Text>().text = PrimaryLabelFor(reason);
+            _secondaryButton.GetComponentInChildren<Text>().text = SecondaryLabelFor(reason);
 
-            _discardButton.gameObject.SetActive(!isReset);
+            // ResetOrigin は「実行 / キャンセル」の 2 択。RestoreAutosave は「復元する / 復元しない」の
+            // 2 択で、どちらもユーザーの意思を必要とする。Leave / Quit は 3 択。
+            _secondaryButton.gameObject.SetActive(reason != ConfirmReason.ResetOrigin);
             _cancelButton.gameObject.SetActive(true);
         }
+
+        /// <summary>主ボタンを押す（実 UI と同じ経路。<c>onClick</c> を叩く）。</summary>
+        public void InvokePrimary()
+        {
+            EnsureBuilt();
+            _primaryButton.onClick.Invoke();
+        }
+
+        /// <summary>副ボタンを押す（実 UI と同じ経路）。</summary>
+        public void InvokeSecondary()
+        {
+            EnsureBuilt();
+            _secondaryButton.onClick.Invoke();
+        }
+
+        /// <summary>主ボタンの見出し。設計 03 §5.6 の文言表。</summary>
+        public static string PrimaryLabelFor(ConfirmReason reason)
+        {
+            switch (reason)
+            {
+                case ConfirmReason.ResetOrigin:
+                    return "実行";
+
+                case ConfirmReason.RestoreAutosave:
+                    return "復元する";
+
+                case ConfirmReason.QuitApplication:
+                case ConfirmReason.LeaveWorldEditing:
+                default:
+                    return "保存して終了";
+            }
+        }
+
+        /// <summary>副ボタンの見出し（<c>ResetOrigin</c> では出さない）。</summary>
+        public static string SecondaryLabelFor(ConfirmReason reason)
+            => reason == ConfirmReason.RestoreAutosave ? "復元しない" : "保存せずに終了";
 
         /// <summary>理由ごとの文言。設計 03 §5.6 の表。</summary>
         public static string MessageFor(ConfirmReason reason)
@@ -96,6 +151,12 @@ namespace Mrocks.App.UI
 
                 case ConfirmReason.ResetOrigin:
                     return "原点を現在位置に設定し直します。\nブロックは最大 0.25m 移動します。よろしいですか？";
+
+                case ConfirmReason.RestoreAutosave:
+                    // 「保存済みを読み込むと反映できます」のような嘘を書かない。
+                    // オートセーブは worlds/ とは別ファイルで、復元はこのボタンでしか起きない。
+                    return "前回の未保存の変更が自動保存されています。\n復元して編集を続けますか？\n" +
+                           "「復元しない」を選ぶと破棄されます。";
 
                 case ConfirmReason.LeaveWorldEditing:
                 default:
@@ -130,17 +191,17 @@ namespace Mrocks.App.UI
             float totalWidth = buttonWidth * 3f + gap * 2f;
             float left = (PanelWidth - totalWidth) * 0.5f;
 
-            _saveButton = UiFactory.CreateButton(Body, "SaveButton", "保存して終了", 18, UiFactory.SelectedColor);
-            PlaceBottom(_saveButton.GetComponent<RectTransform>(), left, 24f, buttonWidth, buttonHeight);
+            _primaryButton = UiFactory.CreateButton(Body, "PrimaryButton", "保存して終了", 18, UiFactory.SelectedColor);
+            PlaceBottom(_primaryButton.GetComponent<RectTransform>(), left, 24f, buttonWidth, buttonHeight);
 
-            _discardButton = UiFactory.CreateButton(Body, "DiscardButton", "保存せずに終了", 18);
-            PlaceBottom(_discardButton.GetComponent<RectTransform>(), left + buttonWidth + gap, 24f, buttonWidth, buttonHeight);
+            _secondaryButton = UiFactory.CreateButton(Body, "SecondaryButton", "保存せずに終了", 18);
+            PlaceBottom(_secondaryButton.GetComponent<RectTransform>(), left + buttonWidth + gap, 24f, buttonWidth, buttonHeight);
 
             _cancelButton = UiFactory.CreateButton(Body, "CancelButton", "キャンセル", 18);
             PlaceBottom(_cancelButton.GetComponent<RectTransform>(), left + (buttonWidth + gap) * 2f, 24f, buttonWidth, buttonHeight);
 
-            _saveButton.onClick.AddListener(() => SaveRequested?.Invoke());
-            _discardButton.onClick.AddListener(() => DiscardRequested?.Invoke());
+            _primaryButton.onClick.AddListener(() => PrimaryRequested?.Invoke());
+            _secondaryButton.onClick.AddListener(() => SecondaryRequested?.Invoke());
             _cancelButton.onClick.AddListener(() => CancelRequested?.Invoke());
 
             Show(ConfirmReason.LeaveWorldEditing);
