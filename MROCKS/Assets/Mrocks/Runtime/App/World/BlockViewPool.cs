@@ -177,17 +177,20 @@ namespace Mrocks.App.World
     /// <summary>MROCKS が使うシェーダ名とマテリアル生成。</summary>
     /// <remarks>
     /// <para>
-    /// <b>SDK の遮蔽シェーダは使わない。</b>SDK の <c>OcclusionLit</c> / <c>OcclusionUnlit</c> は、
-    /// <c>SOFT_OCCLUSION</c> キーワードが
-    /// 有効で前処理テクスチャが未生成の間 <c>output *= 0</c> する（= 完全に不可視）。
-    /// <c>EnvironmentDepthManager.TryFetchDepthTexture</c> は
-    /// <c>SetOcclusionShaderKeywords</c> を <c>PreprocessDepthTexture</c> より先に呼ぶため、
-    /// 初回フレームでこの状態が必ず起きる。実機で「ブロックが見えない」の直接原因。
+    /// <b>遮蔽は SDK の標準経路（<c>OcclusionShadersMode = SoftOcclusion</c>）に乗る。</b>
+    /// 遮蔽の種類（SOFT / HARD）は SDK のグローバルキーワードが決め、
+    /// <c>MROCKS/BlockOccluded</c> / <c>MROCKS/BlockOutline</c> は
+    /// <c>multi_compile</c> で両方のバリアントを持つ。
     /// </para>
     /// <para>
-    /// 代わりに自前の <c>MROCKS/BlockOccluded</c> / <c>MROCKS/BlockOutline</c> を使う。
-    /// どちらもグローバル float <c>_OcclusionEnabled</c> が 1 のときだけ遮蔽を適用し、
-    /// 0 なら素通しする。<c>Resources/</c> 配下なのでビルドに必ず含まれる。
+    /// <b>安全弁として <c>_OcclusionEnabled</c> も見る。</b>SDK のマクロはキーワードが立っていれば
+    /// 無条件に <c>output *= occlusionValue</c> するため、深度が未準備の瞬間に
+    /// 遮蔽率 0 を返すと<b>ブロックが完全に消える</b>。
+    /// <c>_OcclusionEnabled</c> は「MROCKS 側が深度を受信済みと判断したか」を表し、
+    /// これが 0 の間はマクロを呼ばない。
+    /// </para>
+    /// <para>
+    /// どちらのシェーダも <c>Resources/</c> 配下なのでビルドに必ず含まれる。
     /// </para>
     /// </remarks>
     public static class BlockMaterials
@@ -222,6 +225,8 @@ namespace Mrocks.App.World
         /// <c>MROCKS/BlockOutline</c> が読む。
         /// </summary>
         /// <remarks>
+        /// <b>意味は「深度テクスチャを受信済みか」であり、遮蔽の種類ではない。</b>
+        /// 種類（SOFT / HARD）は SDK のグローバルキーワードが決める。
         /// <b>制御するのは <c>MROCKS.Platform.Quest</c> の <c>EnvironmentDepthOcclusionProvider</c>
         /// だけ</b>（<c>App</c> からは触らない）。深度が準備できた後に 1、それ以外は 0。
         /// 定数の正典は <see cref="Mrocks.Platform.OcclusionGlobals"/>（依存の向きを守るため）。

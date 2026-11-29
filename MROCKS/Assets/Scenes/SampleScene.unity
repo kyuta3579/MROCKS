@@ -542,6 +542,7 @@ Transform:
   - {fileID: 1673963353}
   - {fileID: 162976975}
   - {fileID: 1659630793}
+  - {fileID: 1721285255}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!114 &332748648 stripped
@@ -1164,7 +1165,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 71a155ece80369d4e99bdaf5e59169b5, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Meta.XR.EnvironmentDepth::Meta.XR.EnvironmentDepth.EnvironmentDepthManager
-  _occlusionShadersMode: 0
+  _occlusionShadersMode: 2
   _removeHands: 0
   CustomTrackingSpace: {fileID: 0}
   <MaskMeshFilters>k__BackingField: []
@@ -2235,6 +2236,57 @@ Transform:
   m_CorrespondingSourceObject: {fileID: 897537686178030139, guid: 7895d74dfbeec4ffe9def86b93d8be97, type: 3}
   m_PrefabInstance: {fileID: 1720292904}
   m_PrefabAsset: {fileID: 0}
+--- !u!1 &1721285254
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1721285255}
+  - component: {fileID: 1721285256}
+  m_Layer: 0
+  m_Name: BlockRenderDiagnostics
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1721285255
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1721285254}
+  serializedVersion: 2
+  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 315384246}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1721285256
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1721285254}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8d7214e42ffee4d2f8469b78cc5162fe, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: MROCKS.App::Mrocks.App.Diagnostics.BlockRenderDiagnostics
+  _verbose: 1
+  _aliveCheckDelaySeconds: 2
+  _camera: {fileID: 0}
+  _worldRenderer: {fileID: 0}
+  _placement: {fileID: 0}
+  _gridLines: {fileID: 0}
+  _appRoot: {fileID: 0}
 --- !u!1 &1828715908
 GameObject:
   m_ObjectHideFlags: 0

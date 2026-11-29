@@ -14,18 +14,27 @@ namespace Mrocks.Tests.PlayMode
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>原因 1（本命・実機のみ）:</b>SDK の <c>EnvironmentDepth/OcclusionLit</c> は
-    /// <c>SOFT_OCCLUSION</c> キーワードが立っていて前処理テクスチャが未生成の間、
-    /// 遮蔽値 0 を返して <c>output *= 0</c> する（= 完全に不可視）。
-    /// Simulator は <c>IsSupported == false</c> でキーワードが立たないので再現しない。
-    /// 対策として自前シェーダ <c>MROCKS/BlockOccluded</c> に置き換え、
-    /// グローバル float <c>_OcclusionEnabled</c> で ON/OFF する。
+    /// <b>前回の結論は誤りだった可能性が高い（<c>findings.md</c> §21）。</b>
+    /// ユーザーの実機証言:「以前の SOFT 版でも、配置前のプレビューのブロックは正しく
+    /// 表示できていて、かつ SOFT なオクルージョンも実現できていた」。
+    /// プレビューと配置済みは<b>同じ <see cref="BlockViewPool"/> と同じシェーダ</b>を通る。
+    /// したがって「SOFT の遮蔽シェーダが原因」ではない。
     /// </para>
     /// <para>
-    /// <b>原因 2:</b><see cref="MaterialPropertyBlock"/> は SRP Batcher 有効時に
-    /// <c>UnityPerMaterial</c> プロパティの上書きが無効になる。色はマテリアルに持たせる。
-    /// そのため <b>配置されたブロックの <see cref="MeshRenderer.sharedMaterial"/> が
-    /// 非 null で、期待するシェーダと色を持つこと</b>を固定する。
+    /// <b>今固めるのは次の 3 点:</b>
+    /// </para>
+    /// <list type="number">
+    /// <item><description><b>色はマテリアルで持つ。</b><see cref="MaterialPropertyBlock"/> は
+    /// SRP Batcher 有効時に <c>UnityPerMaterial</c> の上書きが無効になる（これは実測で確定した
+    /// 別件の不具合で、対処済み）。</description></item>
+    /// <item><description><b>遮蔽シェーダは <c>_OcclusionEnabled</c> で二重に守る。</b>
+    /// SDK のマクロはキーワードが立っていれば無条件に <c>output *= occlusionValue</c> するので、
+    /// 深度未準備で遮蔽率 0 になるとブロックが消える。</description></item>
+    /// <item><description><b>SDK は標準経路（<c>SoftOcclusion</c>）で使う。</b>シェーダ側は
+    /// <c>multi_compile</c> で SOFT / HARD の両方を持つ。</description></item>
+    /// </list>
+    /// <para>
+    /// 実機で本当に描画されるかは <c>BlockRenderDiagnostics</c>（<c>[MROCKS][DIAG]</c>）で測る。
     /// </para>
     /// </remarks>
     [TestFixture]
@@ -109,17 +118,26 @@ namespace Mrocks.Tests.PlayMode
 
         /// <summary>
         /// シーンの <see cref="Meta.XR.EnvironmentDepth.EnvironmentDepthManager.OcclusionShadersMode"/>
-        /// が <c>None</c> であること。
+        /// が <c>SoftOcclusion</c> であること。
         /// </summary>
         /// <remarks>
-        /// <b>SDK のグローバルキーワードに頼らないため（ユーザー決定 2026-11-29）。</b>
-        /// <c>SoftOcclusion</c> にすると <c>SOFT_OCCLUSION</c> キーワードが立ち、
-        /// SDK の遮蔽シェーダは前処理テクスチャ未生成の間 <c>output *= 0</c> する（実機で不可視）。
-        /// MROCKS のシェーダは自前の <c>_OcclusionEnabled</c> で制御するので、
-        /// SDK 側は深度テクスチャの供給だけに使う（<c>None</c> でも供給される）。
+        /// <para>
+        /// <b>SDK の標準経路を使う（ユーザー決定 2026-11-29・再）。</b>
+        /// ユーザーの実機証言:「以前の SOFT 版でも、配置前のプレビューのブロックは正しく
+        /// 表示できていて、かつ SOFT なオクルージョンも実現できていた」。
+        /// プレビューと配置済みは同じシェーダを通るので、SOFT のシェーダが
+        /// 「ブロックが見えない」原因だという前回の結論は誤りだった可能性が高い
+        /// （<c>findings.md</c> §21）。
+        /// </para>
+        /// <para>
+        /// MROCKS のシェーダは <c>HARD_OCCLUSION</c> / <c>SOFT_OCCLUSION</c> を
+        /// <c>multi_compile</c> で両方持ち、<b>SDK が立てたキーワードに従う</b>。
+        /// 加えて <c>_OcclusionEnabled</c>（深度を受信済みか）も 1 でなければ遮蔽しない。
+        /// したがって「キーワードだけ立って前処理テクスチャが無い」状態でもブロックは消えない。
+        /// </para>
         /// </remarks>
         [UnityTest]
-        public IEnumerator EnvironmentDepthManager_OcclusionShadersMode_IsNone()
+        public IEnumerator EnvironmentDepthManager_OcclusionShadersMode_IsSoft()
         {
             yield return null;
 
@@ -131,9 +149,9 @@ namespace Mrocks.Tests.PlayMode
             foreach (var manager in managers)
             {
                 Assert.That(manager.OcclusionShadersMode,
-                    Is.EqualTo(Meta.XR.EnvironmentDepth.OcclusionShadersMode.None),
-                    $"{manager.name}: OcclusionShadersMode は None にすること" +
-                    "（SDK のグローバルキーワードに頼らない）。");
+                    Is.EqualTo(Meta.XR.EnvironmentDepth.OcclusionShadersMode.SoftOcclusion),
+                    $"{manager.name}: OcclusionShadersMode は SoftOcclusion にすること" +
+                    "（SDK の標準経路。ユーザー決定 2026-11-29）。");
             }
         }
 

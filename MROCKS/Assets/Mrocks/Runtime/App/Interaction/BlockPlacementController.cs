@@ -281,6 +281,10 @@ namespace Mrocks.App.Interaction
                 Debug.Log($"[MROCKS] 配置しました: cell={cell} size={block.SizeCells} color={block.Color} alpha={block.AlphaPercent}");
             }
 
+            // 実機診断: 「どこに置いたか」を出す（描画側のログと突き合わせる）。
+            Mrocks.App.Diagnostics.BlockRenderDiagnostics.ReportPlacement(
+                cell, block.SizeCells, block.Color, block.AlphaPercent);
+
             _worldRenderer?.Render(_session.World);
         }
 

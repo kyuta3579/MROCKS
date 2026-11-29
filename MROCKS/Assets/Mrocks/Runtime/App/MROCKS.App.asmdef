@@ -6,7 +6,8 @@
     "MROCKS.Platform.Abstractions",
     "Oculus.Interaction",
     "UnityEngine.UI",
-    "Unity.TextMeshPro"
+    "Unity.TextMeshPro",
+    "Unity.RenderPipelines.Universal.Runtime"
   ],
   "includePlatforms": [],
   "excludePlatforms": [],

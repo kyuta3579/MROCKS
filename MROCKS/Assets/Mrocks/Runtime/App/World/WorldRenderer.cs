@@ -47,6 +47,10 @@ namespace Mrocks.App.World
         private BlockViewPool _pool;
         private WorldData _world;
 
+        /// <summary><see cref="_pool"/> を作ったときの親。<see cref="_blocksRoot"/> が
+        /// 差し替わったらプールも作り直すための記録（子は古い親の下に残るため）。</summary>
+        private Transform _poolRoot;
+
         /// <summary>現在描画しているワールド。未描画なら null。</summary>
         public WorldData World => _world;
 
@@ -87,6 +91,7 @@ namespace Mrocks.App.World
             // マテリアルは HideAndDontSave なので明示的に破棄する。
             _pool?.Materials?.Dispose();
             _pool = null;
+            _poolRoot = null;
         }
 
         // ------------------------------------------------------------------
@@ -143,6 +148,9 @@ namespace Mrocks.App.World
                     $"[MROCKS] {nameof(WorldRenderer)}({name}) : 仕様外のブロック {SkippedCount} 個をスキップしました。" +
                     $" indices=[{string.Join(",", plan.SkippedIndices)}]");
             }
+
+            // 実機で「描画されない」を確定するための診断（シーンに診断役が居なければ何もしない）。
+            Mrocks.App.Diagnostics.BlockRenderDiagnostics.ReportRender(this, world);
         }
 
         /// <summary>
@@ -184,16 +192,35 @@ namespace Mrocks.App.World
 
         private void EnsureReferences()
         {
+            bool rootCreated = false;
+
             if (_blocksRoot == null)
             {
                 var root = new GameObject("Blocks");
                 root.transform.SetParent(transform, worldPositionStays: false);
                 _blocksRoot = root.transform;
+                rootCreated = true;
+            }
+
+            // 親が差し替わったらプールも作り直す。
+            // 借りていたビューは古い親の子として残るので、先に返却して片付ける
+            // （プールごと捨てるとプールのマテリアルが孤児になる）。
+            if (_pool != null && (_poolRoot != _blocksRoot || rootCreated))
+            {
+                _pool.Materials.Dispose();
+                _pool = null;
+                _poolRoot = null;
             }
 
             if (_pool == null)
             {
-                _pool = new BlockViewPool(_blocksRoot, _blockPrefab);
+                _pool = new BlockViewPool(_blocksRoot, _blockPrefab)
+                {
+                    // レイヤを明示する。既定値（-1）だと BlockViewPool.Create の
+                    // フォールバックに依存するため、ここで確定させる。
+                    Layer = MrocksLayers.BlockIndex
+                };
+                _poolRoot = _blocksRoot;
             }
             else if (_blockPrefab != null && _pool.Prefab != _blockPrefab)
             {

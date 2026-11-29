@@ -1,11 +1,12 @@
 // MROCKS の「透明度 0% のブロック」用シェーダ（輪郭だけ描く・現実の深度で遮蔽）。
 //
-// SDK の EnvironmentDepth/URP/OcclusionUnlit を置き換える。理由は
-// MrocksBlockOccluded.shader の先頭コメントと同じ:
-// SDK のシェーダは「SOFT_OCCLUSION キーワードが立っていて前処理テクスチャが未生成」の間、
-// 遮蔽値を 0 として output *= 0 する（= 完全に不可視）。
-// このシェーダは自前のグローバル float _OcclusionEnabled が 1 のときだけ遮蔽を適用し、
-// 0 のときは素通しする。
+// 遮蔽は SDK の標準経路（EnvironmentDepthManager.OcclusionShadersMode = SoftOcclusion）に乗る。
+// 遮蔽の種類は SDK のグローバルキーワードが決めるので、#pragma multi_compile で
+// 両方のバリアントを常に持つ（MrocksBlockOccluded.shader と同じ方針）。
+// キーワードが立っていないときは SDK のマクロが素通しになる。
+//
+// 二重の安全弁: SDK のキーワードが無い / グローバル float _OcclusionEnabled が 0 の
+// どちらかで遮蔽は掛からない（深度未準備でブロックが消えない）。
 //
 // ブレンドは SDK の OcclusionUnlit と同じ通常 α ブレンド。したがって _BaseColor.rgb は
 // α 倍せずに渡す（BlockAppearanceResolver.Resolve の透明ブランチ）。
@@ -44,20 +45,19 @@ Shader "MROCKS/BlockOutline"
             #pragma target 3.0
             #pragma multi_compile_instancing
 
+            // 遮蔽の種類は SDK が管理するグローバルキーワードで決まる。
+            // どちらも立っていなければマクロは「何もしない」展開になる。
+            #pragma multi_compile _ HARD_OCCLUSION SOFT_OCCLUSION
+
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
                 half4 _BaseColor;
             CBUFFER_END
 
-            // 遮蔽の ON/OFF（MROCKS.Platform.Quest が 0 / 1 を設定する）。
+            // 深度テクスチャを受信済みか（MROCKS.Platform.Quest が 0 / 1 を設定する）。
             float _OcclusionEnabled;
 
-            // HARD_OCCLUSION を自前で定義して SDK の遮蔽マクロを常にコンパイルさせる。
-            // グローバルキーワードには依存しない（OcclusionShadersMode = None）。
-            #ifndef HARD_OCCLUSION
-            #define HARD_OCCLUSION
-            #endif
             #include "Packages/com.meta.xr.sdk.core/Shaders/EnvironmentDepth/URP/EnvironmentOcclusionURP.hlsl"
 
             struct Attributes
@@ -103,7 +103,6 @@ Shader "MROCKS/BlockOutline"
                 {
                     META_DEPTH_OCCLUDE_OUTPUT_PREMULTIPLY(input, finalColor, 0);
                 }
-
                 return finalColor;
             }
             ENDHLSL

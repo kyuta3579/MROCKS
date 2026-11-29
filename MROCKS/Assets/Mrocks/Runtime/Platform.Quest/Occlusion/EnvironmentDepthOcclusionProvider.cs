@@ -13,19 +13,21 @@ namespace Mrocks.Platform.Quest.Occlusion
     /// <b>シーン既存の <see cref="EnvironmentDepthManager"/> をそのまま使う。</b>作り直さない。
     /// </para>
     /// <para>
-    /// <b><c>OcclusionShadersMode = None</c> を維持する（ユーザー決定 2026-11-29）。</b>
-    /// SDK のグローバルキーワード（<c>SOFT_OCCLUSION</c> / <c>HARD_OCCLUSION</c>）には頼らない。
-    /// 理由: <see cref="EnvironmentDepthManager.TryFetchDepthTexture"/> は
-    /// <c>SetOcclusionShaderKeywords</c> を <c>PreprocessDepthTexture</c> より先に呼ぶため、
-    /// 初回フレームは「キーワード有効・前処理テクスチャ未生成」という不整合になる。
-    /// SDK の遮蔽シェーダはその状態で遮蔽値 0 を返し、<c>output *= 0</c> で
-    /// <b>ブロックが完全に不可視</b>になる（実機の不具合の直接原因）。
+    /// <b><c>OcclusionShadersMode</c> は SDK の標準経路（<c>SoftOcclusion</c>）に戻した
+    /// （ユーザー決定 2026-11-29・再）。</b>ユーザーの実機証言:
+    /// 「以前の SOFT 版でも、配置前のプレビューのブロックは正しく表示できていて、
+    /// かつ SOFT なオクルージョンも実現できていた」。
+    /// プレビューと配置済みは<b>同じシェーダ</b>を通るので、
+    /// 「SOFT のシェーダが原因でブロックが見えない」という前回の結論（<c>findings.md</c> §20）は
+    /// <b>誤りだった可能性が高い</b>（§21）。
     /// </para>
     /// <para>
-    /// 代わりに自前のグローバル float <see cref="OcclusionGlobals.OcclusionEnabledProperty"/>
-    /// （<c>_OcclusionEnabled</c>）で遮蔽を ON/OFF する。MROCKS のシェーダ
+    /// <b><c>_OcclusionEnabled</c> の役割を「キーワード制御」から「深度準備ラッチ」へ狭めた。</b>
+    /// SDK が <c>SOFT_OCCLUSION</c> / <c>HARD_OCCLUSION</c> を管理するので、こちらは
+    /// <b>「深度テクスチャを受信済みか」だけ</b>を表す。MROCKS のシェーダ
     /// （<c>MROCKS/BlockOccluded</c> / <c>MROCKS/BlockOutline</c>）は
-    /// これが 1 のときだけ遮蔽を適用し、0 なら素通しする。
+    /// 「SDK のキーワードが立っている」かつ「この値が 1」のときだけ遮蔽を適用する。
+    /// 二重制御ではなく、<b>キーワード = 遮蔽の種類 / この値 = 準備完了</b>という分担。
     /// </para>
     /// <para>
     /// <b>深度が準備できるまで 0 を入れておく。</b>これにより「深度未準備の間だけブロックが
@@ -39,8 +41,10 @@ namespace Mrocks.Platform.Quest.Occlusion
     /// <item><description><see cref="EnvironmentDepthManager.IsSupported"/> が <c>false</c> なら
     /// <b>警告を 1 回だけ</b>出して <c>false</c>。<b>例外を投げない</b>。
     /// <c>enabled = true</c> にはしない（SDK が <c>Debug.LogError</c> を出す。設計 P5）。</description></item>
-    /// <item><description>対応環境: <c>OcclusionShadersMode = None</c> を明示し、<c>enabled = true</c> にして
-    /// コルーチンで <c>IsDepthAvailable</c> を待つ（最大 <see cref="_depthWaitTimeoutSeconds"/> 秒）。
+    /// <item><description>対応環境: 要求された <see cref="OcclusionMode"/> に対応する
+    /// <c>OcclusionShadersMode</c>（<c>Soft</c> → <c>SoftOcclusion</c> / <c>Hard</c> → <c>HardOcclusion</c>）を
+    /// <b>設定してから</b> <c>enabled = true</c> にしてコルーチンで <c>IsDepthAvailable</c> を待つ
+    /// （最大 <see cref="_depthWaitTimeoutSeconds"/> 秒）。
     /// <b>待つ間もアプリは通常動作する</b>。</description></item>
     /// <item><description>受信開始で <c>_OcclusionEnabled = 1</c>。</description></item>
     /// <item><description><b><c>RemoveHands = false</c> を明示代入する。</b><c>true</c> は「深度から手を除去して
@@ -53,7 +57,8 @@ namespace Mrocks.Platform.Quest.Occlusion
     /// </para>
     /// </remarks>
     [DisallowMultipleComponent]
-    public sealed class EnvironmentDepthOcclusionProvider : MonoBehaviour, IOcclusionProvider
+    public sealed class EnvironmentDepthOcclusionProvider : MonoBehaviour, IOcclusionProvider,
+        IOcclusionDiagnosticsSource
     {
         /// <summary>遮蔽に使うシーンの <see cref="EnvironmentDepthManager"/>。</summary>
         [SerializeField, Tooltip("シーン既存の EnvironmentDepthManager。未設定ならシーン内から探す")]
@@ -92,6 +97,9 @@ namespace Mrocks.Platform.Quest.Occlusion
         public bool DidEnableDepthManager { get; private set; }
 
         /// <summary>現在グローバルに設定されている <c>_OcclusionEnabled</c> の値（診断用）。</summary>
+        /// <remarks>
+        /// <b>意味は「深度テクスチャを受信済みか」</b>（遮蔽の種類ではない）。
+        /// </remarks>
         public float OcclusionEnabledValue { get; private set; }
 
         // ------------------------------------------------------------------
@@ -114,8 +122,11 @@ namespace Mrocks.Platform.Quest.Occlusion
                 // Inspector の値を信用しない（設計 W3 / 設計 P6）。
                 _depthManager.RemoveHands = false;
 
-                // SDK のグローバルキーワードに頼らない（自前の _OcclusionEnabled で制御する）。
-                _depthManager.OcclusionShadersMode = OcclusionShadersMode.None;
+                // OcclusionShadersMode はここで上書きしない。
+                // シーンの値（SoftOcclusion = 2）をそのまま尊重し、実際の要求値は
+                // TryEnable が決める（SDK の標準経路。ユーザー決定 2026-11-29・再）。
+                // 深度未準備の間は SDK 自身がキーワードを立てないので、
+                // ここで None を入れる必要はない。安全弁は _OcclusionEnabled 側にある。
             }
 
             // 前のセッションの値が残っていても「遮蔽なし」から始める（深度未準備で不可視にしない）。
@@ -186,9 +197,11 @@ namespace Mrocks.Platform.Quest.Occlusion
             // RemoveHands = false を SDK へも伝える（深度から手を消さない = 現実の手で遮蔽される）。
             _depthManager.RemoveHands = false;
 
-            // SDK のキーワードには頼らない（_OcclusionEnabled で制御する）。
-            // None のままでも _EnvironmentDepthTexture / 再投影行列 / ZBufferParams は供給される。
-            _depthManager.OcclusionShadersMode = OcclusionShadersMode.None;
+            // SDK の標準経路に戻す（ユーザー決定 2026-11-29・再）。
+            // IsDepthAvailable == true なら setter がその場でキーワードを切り替える。
+            // まだ false なら何も起きず、深度到着時に SDK 自身が
+            // TryFetchDepthTexture の中で _occlusionShadersMode を見てキーワードを立てる。
+            _depthManager.OcclusionShadersMode = ToShadersMode(mode);
 
             if (!_depthManager.enabled)
             {
@@ -231,6 +244,47 @@ namespace Mrocks.Platform.Quest.Occlusion
         // ------------------------------------------------------------------
         // 内部
         // ------------------------------------------------------------------
+
+        /// <summary>
+        /// 要求モード → SDK の遮蔽モード。<b>enum の値を int でキャストしない</b>
+        /// （<see cref="OcclusionMode"/> の並びと SDK 側の並びは一致を保証しない）。
+        /// </summary>
+        internal static OcclusionShadersMode ToShadersMode(OcclusionMode mode)
+        {
+            switch (mode)
+            {
+                case OcclusionMode.Soft:
+                    return OcclusionShadersMode.SoftOcclusion;
+
+                case OcclusionMode.Hard:
+                    return OcclusionShadersMode.HardOcclusion;
+
+                case OcclusionMode.Off:
+                default:
+                    return OcclusionShadersMode.None;
+            }
+        }
+
+        /// <summary>遮蔽の内部状態を診断用に返す（実機ログの 1 行を作るため）。</summary>
+        /// <remarks>
+        /// <b>例外を投げない。</b>診断が原因でアプリが止まっては本末転倒なので、
+        /// 参照が欠けていても「未設定」として値を返す。
+        /// </remarks>
+        public OcclusionDiagnosticsSnapshot DescribeOcclusion()
+        {
+            bool assigned = _depthManager != null;
+
+            return new OcclusionDiagnosticsSnapshot(
+                supported: EnvironmentDepthManager.IsSupported,
+                managerAssigned: assigned,
+                managerEnabled: assigned && _depthManager.enabled,
+                depthAvailable: assigned && _depthManager.IsDepthAvailable,
+                shadersMode: assigned ? _depthManager.OcclusionShadersMode.ToString() : "n/a",
+                removeHands: assigned && _depthManager.RemoveHands,
+                isRunning: _isRunning,
+                requestedMode: Mode.ToString(),
+                occlusionEnabledValue: OcclusionEnabledValue);
+        }
 
         /// <summary>深度が受信できたので遮蔽を有効にする。</summary>
         private void ApplyOcclusion(OcclusionMode mode)
@@ -281,13 +335,14 @@ namespace Mrocks.Platform.Quest.Occlusion
         }
 
         /// <summary>
-        /// 自前シェーダの遮蔽フラグを設定する。<b>同じ値なら何もしない</b>
+        /// 自前シェーダの「深度準備済み」フラグを設定する。<b>同じ値なら何もしない</b>
         /// （毎フレームのグローバル設定を避ける）。
         /// </summary>
         /// <remarks>
-        /// <b>制御するのはこのクラスだけ。</b>MROCKS のシェーダは
-        /// <see cref="OcclusionGlobals.OcclusionEnabledProperty"/> が 1 のときだけ遮蔽を掛ける。
-        /// 0 のときは素通しするので、深度未準備でもブロックは必ず見える。
+        /// <b>制御するのはこのクラスだけ。</b>意味は「深度テクスチャを受信済みか」であり、
+        /// 遮蔽の種類（SOFT / HARD）は SDK のグローバルキーワードが決める（二重制御ではない）。
+        /// MROCKS のシェーダは<b>両方が揃ったとき</b>だけ遮蔽を掛けるので、
+        /// 深度未準備でもブロックは必ず見える。
         /// </remarks>
         private void SetOcclusionEnabled(bool enabled)
         {

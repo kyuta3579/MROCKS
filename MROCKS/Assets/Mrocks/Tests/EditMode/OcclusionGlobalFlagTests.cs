@@ -10,14 +10,16 @@ namespace Mrocks.Tests.EditMode
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>不具合:</b>SDK の遮蔽シェーダは <c>SOFT_OCCLUSION</c> キーワードが立っていて
-    /// 前処理テクスチャが未生成の間、遮蔽値 0 を返して <c>output *= 0</c> する（= 完全に不可視）。
-    /// 実機でこの状態が必ず起きていた。
+    /// <b>この値の意味は「深度テクスチャを受信済みか」。</b>遮蔽の種類（SOFT / HARD）は
+    /// SDK のグローバルキーワード（<c>EnvironmentDepthManager.OcclusionShadersMode</c>）が決める。
+    /// MROCKS のシェーダは<b>両方が揃ったとき</b>だけ遮蔽を掛ける（二重制御ではない）。
     /// </para>
     /// <para>
-    /// <b>対策:</b>遮蔽の ON/OFF を SDK のキーワードから切り離し、自前のグローバル float
-    /// <see cref="OcclusionGlobals.OcclusionEnabledProperty"/> で制御する。
     /// <b>0 と 1 の両方</b>を設定できることを固定する（0 に戻せないと遮蔽が外れない）。
+    /// </para>
+    /// <para>
+    /// <b>要求モード → SDK モードの対応</b>もここで固定する。enum の int キャストは禁止
+    /// （<see cref="OcclusionMode"/> と SDK 側の並びは一致を保証しない）。
     /// </para>
     /// </remarks>
     [TestFixture]
@@ -124,6 +126,27 @@ namespace Mrocks.Tests.EditMode
                 OcclusionGlobals.OcclusionEnabledProperty,
                 Mrocks.App.World.BlockMaterials.OcclusionEnabledKeyword,
                 "定数の正典が 2 つに分かれていないこと");
+        }
+        /// <summary>
+        /// 要求モード → SDK 遮蔽モードの対応。<b>int キャストの並びに依存しないこと</b>を固定する。
+        /// </summary>
+        [Test]
+        public void ToShadersMode_MapsEveryModeExplicitly()
+        {
+            Assert.AreEqual(
+                Meta.XR.EnvironmentDepth.OcclusionShadersMode.SoftOcclusion,
+                EnvironmentDepthOcclusionProvider.ToShadersMode(OcclusionMode.Soft),
+                "Soft は SDK の SoftOcclusion（SDK の標準経路）");
+
+            Assert.AreEqual(
+                Meta.XR.EnvironmentDepth.OcclusionShadersMode.HardOcclusion,
+                EnvironmentDepthOcclusionProvider.ToShadersMode(OcclusionMode.Hard),
+                "Hard は SDK の HardOcclusion");
+
+            Assert.AreEqual(
+                Meta.XR.EnvironmentDepth.OcclusionShadersMode.None,
+                EnvironmentDepthOcclusionProvider.ToShadersMode(OcclusionMode.Off),
+                "Off は遮蔽しない");
         }
     }
 }

@@ -1,21 +1,24 @@
 // MROCKS の配置済みブロック本体用シェーダ（ライティングあり・現実の深度で遮蔽）。
 //
-// なぜ SDK の EnvironmentDepth/OcclusionLit を使わないか:
-//   SDK の OcclusionLit は「SOFT_OCCLUSION キーワードが有効なら無条件に output *= occlusion」
-//   する。EnvironmentDepthManager は SetOcclusionShaderKeywords を PreprocessDepthTexture より
-//   先に呼ぶため、最初のフレームは「キーワード有効・前処理テクスチャ未生成」になり、
-//   CalculateEnvironmentDepthSoftOcclusion が 0 を返して **output *= 0 = 完全に不可視** になる。
-//   実機ではこれがそのまま「ブロックが見えない」になっていた（Simulator は IsSupported == false
-//   でキーワードが立たないため再現しない）。
+// 遮蔽は SDK の標準経路（EnvironmentDepthManager.OcclusionShadersMode = SoftOcclusion）に乗る。
+// したがって遮蔽の種類（SOFT / HARD）は SDK のグローバルキーワードが決める。
+// このシェーダは #pragma multi_compile で両方のバリアントを常に持ち、
+// キーワードが立っていないときは SDK のマクロが「何もしない」展開になる
+// （EnvironmentOcclusion.cginc の #else 側）。
 //
-// このシェーダの方針:
-//   - 遮蔽は SDK のグローバルキーワードではなく、自前のグローバル float
-//     _OcclusionEnabled（MROCKS.Platform.Quest の EnvironmentDepthOcclusionProvider が制御）
-//     が 1 のときだけ適用する。0 なら素通し（output を書き換えない）。
-//   - 深度が届いていない間は C# 側が 0 を入れるので、**不可視にならない**。
-//   - 深度テクスチャの供給元は引き続き EnvironmentDepthManager（OcclusionShadersMode = None）。
-//   - SOFT_OCCLUSION は SDK が前処理テクスチャを生成するときだけ使える（None では生成されない）。
-//     したがって HARD 相当（二値）の判定を自前でコンパイルし、_OcclusionEnabled で ON/OFF する。
+// なぜ自前の HARD_OCCLUSION 定義をやめたか:
+//   以前は HARD_OCCLUSION を強制 define して常に HARD 経路をコンパイルしていた。これは
+//   「SDK のキーワードに頼らない」ための措置だったが、SDK 側を SOFT に戻すと
+//   キーワード（SOFT_OCCLUSION）と実際の計算（HARD）が食い違う。
+//   ユーザーの実機証言（SOFT 版でプレビューも遮蔽も正しく動いていた）に合わせ、
+//   SDK の標準経路に戻す。
+//
+// 二重の安全弁:
+//   1. SDK がキーワードを立てていない（= 深度未準備 / 非対応）→ マクロが素通し
+//   2. グローバル float _OcclusionEnabled が 0.5 以下（= MROCKS 側が深度未受信と判断）
+//      → 遮蔽マクロを呼ばない
+//   どちらか一方でも成り立てば出力は書き換えられない。したがって
+//   「キーワードは立っているが前処理テクスチャが無い」状態でもブロックは消えない。
 //
 // 色は _BaseColor（マテリアルごとに持つ）。SRP Batcher と両立させるため
 // MaterialPropertyBlock は使わない（色 × 透明度ごとにマテリアルを用意する）。
@@ -72,6 +75,12 @@ Shader "MROCKS/BlockOccluded"
             #pragma multi_compile_fragment _ _LIGHT_COOKIES
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
 
+            // 遮蔽の種類は SDK が管理するグローバルキーワードで決まる
+            // （EnvironmentDepthManager.OcclusionShadersMode）。
+            // 両方のバリアントを常に持ち、どちらも立っていなければ
+            // EnvironmentOcclusion.cginc の #else 側で「何もしない」展開になる。
+            #pragma multi_compile _ HARD_OCCLUSION SOFT_OCCLUSION
+
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
@@ -84,15 +93,12 @@ Shader "MROCKS/BlockOccluded"
 
             // 遮蔽の ON/OFF。グローバル float（Shader.SetGlobalFloat）。
             // UnityPerMaterial の外に置く（マテリアルごとの値ではない）。
+            // 「深度テクスチャを受信済みか」を表す（遮蔽の種類ではない）。
             float _OcclusionEnabled;
 
-            // HARD_OCCLUSION を自前で定義して、SDK の遮蔽マクロを常にコンパイルさせる。
-            // グローバルキーワード（HARD_OCCLUSION / SOFT_OCCLUSION）には依存しない
-            // （EnvironmentDepthManager.OcclusionShadersMode = None のまま）。
-            // ON/OFF は _OcclusionEnabled の実行時分岐で行う。
-            #ifndef HARD_OCCLUSION
-            #define HARD_OCCLUSION
-            #endif
+            // SDK の遮蔽マクロを取り込む。HARD_OCCLUSION / SOFT_OCCLUSION の
+            // どちらも立っていなければマクロは「何もしない」展開になる
+            // （EnvironmentOcclusion.cginc の #else 側）。
             #include "Packages/com.meta.xr.sdk.core/Shaders/EnvironmentDepth/URP/EnvironmentOcclusionURP.hlsl"
 
             struct Attributes
@@ -161,7 +167,8 @@ Shader "MROCKS/BlockOccluded"
                 half4 finalColor = UniversalFragmentPBR(lightingInput, surfaceInput);
 
                 // 深度が準備できているときだけ遮蔽する。
-                // 0 のときは output を書き換えない（= 遮蔽なしで必ず見える）。
+                // _OcclusionEnabled が 0 なら何もしない（= 遮蔽なしで必ず見える）。
+                // キーワードも立っていなければ、そもそもマクロが素通しになる。
                 if (_OcclusionEnabled > 0.5)
                 {
                     META_DEPTH_OCCLUDE_OUTPUT_PREMULTIPLY(input, finalColor, _EnvironmentDepthBias);
