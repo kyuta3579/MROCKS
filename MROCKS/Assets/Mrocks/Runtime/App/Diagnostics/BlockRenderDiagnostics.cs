@@ -147,11 +147,33 @@ namespace Mrocks.App.Diagnostics
         {
             // (A) 起動時に 1 回だけ。他のコンポーネントの Awake / Start が終わってから測る。
             ReportEnvironment();
+
+            // 深度は非同期に届く（実機では権限許可後 0.3 秒）。起動時の 1 回では
+            // 「_EnvironmentDepthTexture が非 null になったか」を観測できないので、
+            // **遮蔽が有効になった瞬間に (A) をもう一度出す**（findings.md §26）。
+            if (_appRoot != null && _appRoot.OcclusionProvider != null)
+            {
+                _appRoot.OcclusionProvider.RunningChanged += OnOcclusionRunningChanged;
+            }
         }
 
         private void OnDestroy()
         {
+            if (_appRoot != null && _appRoot.OcclusionProvider != null)
+            {
+                _appRoot.OcclusionProvider.RunningChanged -= OnOcclusionRunningChanged;
+            }
+
             if (_current == this) _current = null;
+        }
+
+        /// <summary>遮蔽が有効になったら環境診断をもう一度出す（深度テクスチャの実測）。</summary>
+        private void OnOcclusionRunningChanged(bool running)
+        {
+            if (!running) return;
+
+            Log("遮蔽が有効になりました。深度テクスチャの実測値を出します。");
+            ReportEnvironment();
         }
 
         // ------------------------------------------------------------------
@@ -294,7 +316,8 @@ namespace Mrocks.App.Diagnostics
                 OcclusionDiagnosticsSnapshot s = source.DescribeOcclusion();
 
                 Log($"depth: supported={s.Supported} enabled={s.ManagerEnabled} " +
-                    $"depthAvailable={s.DepthAvailable} shadersMode={s.ShadersMode} " +
+                    $"depthAvailable={s.DepthAvailable} permission={s.ScenePermissionState} " +
+                    $"shadersMode={s.ShadersMode} " +
                     $"removeHands={s.RemoveHands} running={s.IsRunning} requested={s.RequestedMode}" +
                     (s.ManagerAssigned ? string.Empty : " (manager=<未設定>)"));
             }

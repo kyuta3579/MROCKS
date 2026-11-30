@@ -6,6 +6,7 @@
     "MROCKS.Platform.Abstractions",
     "MROCKS.Platform.Quest",
     "MROCKS.App",
+    "Oculus.VR",
     "Oculus.Interaction",
     "Meta.XR.EnvironmentDepth",
     "UnityEngine.TestRunner",

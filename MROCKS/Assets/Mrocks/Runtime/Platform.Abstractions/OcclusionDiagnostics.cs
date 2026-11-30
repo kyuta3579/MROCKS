@@ -40,7 +40,8 @@ namespace Mrocks.Platform
             bool removeHands,
             bool isRunning,
             string requestedMode,
-            float occlusionEnabledValue)
+            float occlusionEnabledValue,
+            string scenePermissionState = "Unknown")
         {
             Supported = supported;
             ManagerAssigned = managerAssigned;
@@ -51,6 +52,7 @@ namespace Mrocks.Platform
             IsRunning = isRunning;
             RequestedMode = requestedMode ?? "Off";
             OcclusionEnabledValue = occlusionEnabledValue;
+            ScenePermissionState = scenePermissionState ?? "Unknown";
         }
 
         /// <summary><c>EnvironmentDepthManager.IsSupported</c>（静的・環境依存）。</summary>
@@ -79,5 +81,16 @@ namespace Mrocks.Platform
 
         /// <summary>MROCKS シェーダが見るグローバル float <c>_OcclusionEnabled</c> の値。</summary>
         public float OcclusionEnabledValue { get; }
+
+        /// <summary>
+        /// <c>USE_SCENE</c> 権限の状態（<c>Unknown</c> / <c>Requesting</c> / <c>Granted</c> / <c>Denied</c>）。
+        /// </summary>
+        /// <remarks>
+        /// <b>実機の遮蔽が動かない原因を 1 行で切り分けるために足した（<c>findings.md</c> §26）。</b>
+        /// Meta XR SDK は権限が無いと <c>SetDepthEnabled</c> を呼ばないので、
+        /// 「<c>depthAvailable=False</c>」の理由が「権限」なのか「環境」なのかはここを見る。
+        /// 診断 interface の既定値は <c>"Unknown"</c>（実装しない provider も壊れない）。
+        /// </remarks>
+        public string ScenePermissionState { get; }
     }
 }
