@@ -1,1 +1,5 @@
 *.apk
+# AI agent の計画ファイル（ローカルのみ）
+.planning/
+# Meta XR SDK / metavr が生成するエージェント用スキル（ローカルのみ）
+MROCKS/.opencode/

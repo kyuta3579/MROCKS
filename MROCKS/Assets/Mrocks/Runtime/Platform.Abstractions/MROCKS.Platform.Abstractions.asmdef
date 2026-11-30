@@ -1,0 +1,14 @@
+{
+  "name": "MROCKS.Platform.Abstractions",
+  "rootNamespace": "Mrocks.Platform",
+  "references": ["MROCKS.Core"],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

@@ -1,0 +1,29 @@
+{
+  "name": "MROCKS.Tests.PlayMode",
+  "rootNamespace": "Mrocks.Tests.PlayMode",
+  "references": [
+    "MROCKS.Core",
+    "MROCKS.App",
+    "MROCKS.Platform.Abstractions",
+    "MROCKS.Platform.Quest",
+    "Oculus.Interaction",
+    "Oculus.Interaction.OVR",
+    "Oculus.VR",
+    "Meta.XR.EnvironmentDepth",
+    "UnityEngine.UI",
+    "UnityEngine.TestRunner"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "nunit.framework.dll"
+  ],
+  "autoReferenced": false,
+  "defineConstraints": [
+    "UNITY_INCLUDE_TESTS"
+  ],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

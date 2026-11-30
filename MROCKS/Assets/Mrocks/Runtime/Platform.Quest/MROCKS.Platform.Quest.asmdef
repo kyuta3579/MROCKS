@@ -1,0 +1,20 @@
+{
+  "name": "MROCKS.Platform.Quest",
+  "rootNamespace": "Mrocks.Platform.Quest",
+  "references": [
+    "MROCKS.Core",
+    "MROCKS.Platform.Abstractions",
+    "Oculus.VR",
+    "Oculus.Interaction.OVR",
+    "Meta.XR.EnvironmentDepth"
+  ],
+  "includePlatforms": ["Android", "Editor"],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}
