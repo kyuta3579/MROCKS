@@ -1,8 +1,10 @@
 # 01 — アーキテクチャ（asmdef / 状態機械 / シーン / 既存バグ / プラットフォーム分離）
 
-> **本書の状態:** Phase 8（設計書同期）で実装に合わせて更新済み。設計時の想定と実装が違う箇所は
+> **本書の状態:** Phase 8（設計書同期）で実装に合わせて更新済み。**Phase 10〜15（2026-11-30）の変更を反映済み。**
+> 設計時の想定と実装が違う箇所は
 > **「設計時の想定 → 実装した内容 → 理由」** の 3 点セットで `> **逸脱:**` として明記する。
 > 実装の実体は `MROCKS/Assets/Mrocks/` 配下。特に断りのないファイルパスはこのルートからの相対。
+> **実機（Meta Quest 3）で動作確認済み。**
 
 ---
 
@@ -55,6 +57,7 @@
 | Meta XR Environment Depth | `Meta.XR.EnvironmentDepth` | `MROCKS.Platform.Quest` / `MROCKS.Tests.PlayMode` |
 | uGUI | `UnityEngine.UI` | `MROCKS.App` / `MROCKS.Tests.PlayMode` |
 | TextMeshPro | `Unity.TextMeshPro` | `MROCKS.App`（**参照は残っているが実装では未使用**。§3.5 の理由参照） |
+| URP ランタイム | `Unity.RenderPipelines.Universal.Runtime` | `MROCKS.App`（**`BlockRenderDiagnostics` が URP アセットを読むため**。Phase 11 で追加） |
 | Unity Test Framework | `UnityEngine.TestRunner` / `UnityEditor.TestRunner` | テスト asmdef のみ |
 
 **参照禁止:** `Unity.XR.Interaction.Toolkit`（削除済み・存在しない）、`Unity.XR.Hands`（推移依存なので直接参照しない）、`Unity.XR.ARFoundation` / `UnityEngine.XR.ARSubsystems`（推移依存なので直接参照しない）、`Unity.XR.CompositionLayers`（同上）。
@@ -70,16 +73,18 @@
 | # | asmdef 名 | 配置パス | 参照先 | プラットフォーム | 備考 |
 |---|---|---|---|---|---|
 | A1 | `MROCKS.Core` | `Assets/Mrocks/Runtime/Core/MROCKS.Core.asmdef` | （なし） | すべて | `noEngineReferences: false`。UnityEngine の math は使う |
-| A2 | `MROCKS.Platform.Abstractions` | `Assets/Mrocks/Runtime/Platform.Abstractions/MROCKS.Platform.Abstractions.asmdef` | `MROCKS.Core` | すべて | interface と enum のみ。実装クラスを置かない。**`IWorldClock` は Core 側**（§1.1.1） |
+| A2 | `MROCKS.Platform.Abstractions` | `Assets/Mrocks/Runtime/Platform.Abstractions/MROCKS.Platform.Abstractions.asmdef` | `MROCKS.Core` | すべて | interface と enum・定数のみ。実装クラスを置かない。**`IWorldClock` は Core 側**（§1.1.1） |
 | A3 | `MROCKS.Platform.Quest` | `Assets/Mrocks/Runtime/Platform.Quest/MROCKS.Platform.Quest.asmdef` | `MROCKS.Core`, `MROCKS.Platform.Abstractions`, `Oculus.VR`, `Oculus.Interaction.OVR`, `Meta.XR.EnvironmentDepth` | `Android`, `Editor` | `includePlatforms` で絞る。visionOS ビルドでは自動的に除外される |
-| A4 | `MROCKS.App` | `Assets/Mrocks/Runtime/App/MROCKS.App.asmdef` | `MROCKS.Core`, `MROCKS.Platform.Abstractions`, `Oculus.Interaction`, `UnityEngine.UI`, `Unity.TextMeshPro` | すべて | **Quest 実装を知らない** |
+| A4 | `MROCKS.App` | `Assets/Mrocks/Runtime/App/MROCKS.App.asmdef` | `MROCKS.Core`, `MROCKS.Platform.Abstractions`, `Oculus.Interaction`, `UnityEngine.UI`, `Unity.TextMeshPro`, **`Unity.RenderPipelines.Universal.Runtime`** | すべて | **Quest 実装を知らない**。`Unity.RenderPipelines.Universal.Runtime` は `BlockRenderDiagnostics` が URP アセット（レンダラー / `RenderQueue`）を読むため（Phase 11 で追加） |
 | A5 | `MROCKS.Editor` | `Assets/Mrocks/Editor/MROCKS.Editor.asmdef` | `MROCKS.Core`, `MROCKS.App`, `MROCKS.Platform.Quest` | `Editor` | asmdef のみ存在（C# はまだ無い。§2.4） |
-| A6 | `MROCKS.Tests.EditMode` | `Assets/Mrocks/Tests/EditMode/MROCKS.Tests.EditMode.asmdef` | `MROCKS.Core`, `MROCKS.Platform.Abstractions`, `MROCKS.Platform.Quest`, `MROCKS.App`, `Oculus.Interaction`, `UnityEngine.TestRunner`, `UnityEditor.TestRunner` | `Editor` | `nunit.framework.dll` を precompiledReferences に |
+| A6 | `MROCKS.Tests.EditMode` | `Assets/Mrocks/Tests/EditMode/MROCKS.Tests.EditMode.asmdef` | `MROCKS.Core`, `MROCKS.Platform.Abstractions`, `MROCKS.Platform.Quest`, `MROCKS.App`, **`Oculus.VR`**, `Oculus.Interaction`, **`Meta.XR.EnvironmentDepth`**, `UnityEngine.TestRunner`, `UnityEditor.TestRunner` | `Editor` | `nunit.framework.dll` を precompiledReferences に。`Oculus.VR` は `ScenePermissionGate` の権限型、`Meta.XR.EnvironmentDepth` は `OcclusionShaderKeywordTests` が SDK の enum / キーワード名を直接検証するため（Phase 14–15 で追加） |
 | A7 | `MROCKS.Tests.PlayMode` | `Assets/Mrocks/Tests/PlayMode/MROCKS.Tests.PlayMode.asmdef` | `MROCKS.Core`, `MROCKS.App`, `MROCKS.Platform.Abstractions`, `MROCKS.Platform.Quest`, `Oculus.Interaction`, `Oculus.Interaction.OVR`, `Oculus.VR`, `Meta.XR.EnvironmentDepth`, `UnityEngine.UI`, `UnityEngine.TestRunner` | **制限なし**（`includePlatforms: []`） | 同上 |
 
 > **逸脱（A6 / A7 の参照）:** 設計時の A6 は `MROCKS.App` を参照していなかったが、実装では UI / Applier / PlacementGate を EditMode で検証するため **`MROCKS.App` と `Oculus.Interaction` を追加**した。A7 も設計時の「`Android`, `Editor`（任意）」ではなく **`includePlatforms: []`（全プラットフォーム）** にした（PlayMode テストは Editor でしか走らせていないが、asmdef で絞ると `UNITY_INCLUDE_TESTS` との組み合わせで CI 側の取り回しが悪くなるため）。
 
-> **A2 の実体（実装後）:** `IOcclusionProvider.cs` / `IAppLifecycleSource.cs` / `IPlatformInfo.cs` / `OcclusionMode.cs` の **4 ファイルのみ**。設計時は「interface のみ」だったが、`OcclusionMode`（enum）を含む。`IWorldClock` は §1.1.1 の理由で Core に移った。
+> **A2 の実体（実装後）:** `IOcclusionProvider.cs` / `IAppLifecycleSource.cs` / `IPlatformInfo.cs` / `OcclusionMode.cs` / **`OcclusionDiagnostics.cs`** / **`OcclusionGlobals.cs`** の **6 ファイル**。設計時は「interface のみ」だったが、`OcclusionMode`（enum）と、シェーダ名・グローバルプロパティ名の定数（`OcclusionGlobals.OcclusionEnabledProperty = "_OcclusionEnabled"`）と診断用 DTO（`OcclusionDiagnostics`）を含む。`IWorldClock` は §1.1.1 の理由で Core に移った。
+>
+> **`OcclusionGlobals` を Abstractions に置く理由:** シェーダ名・プロパティ名は描画側（`MROCKS.App`）と供給側（`MROCKS.Platform.Quest`）の両方が知る必要がある。`Platform.Quest` から `MROCKS.App` を参照すると依存が逆流するため、共通の下位層に定数だけ置いた。
 
 `MROCKS.Platform.Quest` を `Android` + `Editor` に限定する理由: `Meta.XR.EnvironmentDepth` の `DepthProviderOpenXR` は `#if OPEN_XR_META_2_1_OR_NEWER && (UNITY_ANDROID || UNITY_EDITOR)`（`Library/PackageCache/com.meta.xr.sdk.core@*/Scripts/EnvironmentDepth/DepthProviderOpenXR.cs` L22）でしかコンパイルされない。iOS/visionOS にこの asmdef を載せても意味がなく、載せると `EnvironmentDepthManager` の挙動が「常に NotSupported」になるだけなので、明示的に除外して **「ビルド時に切り分けられる形」**（`wants.md` の要求）を asmdef レベルで満たす。
 
@@ -159,7 +164,8 @@
     "MROCKS.Platform.Abstractions",
     "Oculus.Interaction",
     "UnityEngine.UI",
-    "Unity.TextMeshPro"
+    "Unity.TextMeshPro",
+    "Unity.RenderPipelines.Universal.Runtime"
   ],
   "includePlatforms": [],
   "excludePlatforms": [],
@@ -173,6 +179,10 @@
 }
 ```
 
+> **`Unity.RenderPipelines.Universal.Runtime` を足した理由（Phase 11）:** `App/Diagnostics/BlockRenderDiagnostics.cs` が
+> `UniversalRenderPipelineAsset` / `ScriptableRenderer` / `RenderQueueRange` を読んで「URP がどう設定されているか」を
+> 実機ログに出すため。これが無いと「エディタでは描画されるが実機では描かれない」を診断できない。
+
 **A6 `MROCKS.Tests.EditMode`**（`com.unity.test-framework` を manifest に足さないための必須設定）
 
 ```json
@@ -184,7 +194,9 @@
     "MROCKS.Platform.Abstractions",
     "MROCKS.Platform.Quest",
     "MROCKS.App",
+    "Oculus.VR",
     "Oculus.Interaction",
+    "Meta.XR.EnvironmentDepth",
     "UnityEngine.TestRunner",
     "UnityEditor.TestRunner"
   ],
@@ -199,6 +211,11 @@
   "noEngineReferences": false
 }
 ```
+
+> **`Oculus.VR` / `Meta.XR.EnvironmentDepth` を足した理由（Phase 14–15）:** `ScenePermissionGate` は
+> `OVRPermissionsRequester.Permission.Scene` を扱い、`OcclusionShaderKeywordTests` は SDK の
+> `OcclusionShadersMode` enum と `SOFT_OCCLUSION` / `HARD_OCCLUSION` のキーワード名を**直接**検証する（文字列の写し間違いを防ぐ）。
+> PlayMode 側は元から両方参照している。
 
 ### 2.2.1 `csc.rsp`（設計書に無かった追加ファイル）
 
@@ -267,12 +284,16 @@ Assets/Mrocks/
 │   ├── Platform.Abstractions/         [A2]
 │   │   ├── IOcclusionProvider.cs
 │   │   ├── OcclusionMode.cs           Off / Soft / Hard
+│   │   ├── OcclusionGlobals.cs        ★"_OcclusionEnabled" の定数（App と Quest の共有）
+│   │   ├── OcclusionDiagnostics.cs    ★診断 DTO / IOcclusionDiagnosticsSource
 │   │   ├── IAppLifecycleSource.cs     フォーカス / 中断 / HMD 脱着
 │   │   └── IPlatformInfo.cs
 │   ├── Platform.Quest/                [A3]
 │   │   ├── AssemblyInfo.cs
 │   │   ├── Occlusion/
-│   │   │   └── EnvironmentDepthOcclusionProvider.cs
+│   │   │   ├── EnvironmentDepthOcclusionProvider.cs
+│   │   │   ├── ScenePermissionGate.cs        ★USE_SCENE 権限の状態機械（純ロジック）
+│   │   │   └── DepthWaitScheduler.cs         ★深度待ちの間引き / タイムアウト警告（純ロジック）
 │   │   ├── Lifecycle/
 │   │   │   └── QuestAppLifecycleSource.cs
 │   │   ├── Rig/
@@ -290,16 +311,23 @@ Assets/Mrocks/
 │       │   ├── BlockRayRouter.cs      薄いラッパー
 │       │   ├── BlockPlacementPlanner.cs ★配置/削除の判定（純ロジック）
 │       │   ├── BlockPlacementController.cs
-│       │   └── BlockPreviewVisual.cs
+│       │   ├── BlockPreviewVisual.cs
+│       │   ├── DeleteHighlightPlanner.cs  ★削除モードの表示内容（純ロジック）
+│       │   └── DeleteHighlightVisual.cs   ★赤球ポインタ + 赤い加算輪郭
+│       ├── Visuals/
+│       │   └── HandVisualVisibility.cs    ★CG の手を既定で非表示（§7.3）
+│       ├── Diagnostics/
+│       │   └── BlockRenderDiagnostics.cs  ★実機描画診断（[MROCKS][DIAG]）
 │       ├── World/
 │       │   ├── BlockView.cs
-│       │   ├── BlockViewPool.cs       + BlockMaterials
+│       │   ├── BlockViewPool.cs       + BlockMaterials（シェーダ名・マテリアル生成）
+│       │   ├── BlockMaterialCache.cs   ★色 × 透明度の遅延キャッシュ（MPB 廃止）
 │       │   ├── BlockAppearanceResolver.cs
 │       │   ├── WorldRenderPlanner.cs  描画手順（純ロジック）
 │       │   ├── WorldRenderer.cs
-│       │   ├── GridLineSpec.cs        98 本の線分定義
-│       │   ├── GridMeshBuilder.cs
-│       │   ├── GridLineRenderer.cs
+│       │   ├── GridLineSpec.cs        162 本の線分定義（床のみ）
+│       │   ├── GridMeshBuilder.cs     Create（Lines）/ CreateRibbon（板。既定）
+│       │   ├── GridLineRenderer.cs    主線・補助線の 2 ドローコール
 │       │   ├── OriginMarkerRenderer.cs
 │       │   └── MrocksLayers.cs        MrocksBlock / MrocksPreview
 │       ├── UI/
@@ -311,6 +339,7 @@ Assets/Mrocks/
 │       │   ├── StartupPanelView.cs
 │       │   ├── BlockPalettePanelView.cs
 │       │   ├── ToolPanelView.cs
+│       │   ├── OcclusionModeLabel.cs  ★「遮蔽: ソフト / ハード / オフ / 使えません」の文言
 │       │   ├── ConfirmDialogView.cs
 │       │   ├── StatusBannerView.cs
 │       │   ├── ConfirmResponse.cs     ★理由×ボタン → 操作の対応表（§3.7）
@@ -321,15 +350,22 @@ Assets/Mrocks/
 │           ├── AutosaveCleanup.cs     ★破棄時のオートセーブ削除（§3.7）
 │           ├── PlacementGate.cs       ★モーダル中の配置防止（純ロジック）
 │           └── InputFocusGate.cs
+├── Resources/                         ★シェーダ 4 本。ビルドに必ず含める（§7.2）
+│   ├── MrocksBlockOccluded.shader     MROCKS/BlockOccluded
+│   ├── MrocksBlockOutline.shader      MROCKS/BlockOutline
+│   ├── MrocksPreviewGlow.shader       MROCKS/PreviewGlow
+│   └── MrocksUnlit.shader             MROCKS/Unlit
 ├── Editor/
-│   └── MROCKS.Editor.asmdef           [A5] C# はまだ無い
+│   └── MROCKS.Editor.asmdef           [A5] C# はまだ無い（0 ファイル）
 ├── Tests/
-│   ├── EditMode/                      [A6] 339 テスト / 25 クラス + Fakes 4 本
-│   └── PlayMode/                      [A7] 21 テスト / 4 クラス
-├── Materials/                         BlockLit.mat / BlockOutline.mat / GridLine.mat
+│   ├── EditMode/                      [A6] 477 テスト / 35 クラス + Fakes 3 本
+│   └── PlayMode/                      [A7] 27 テスト / 5 クラス
+├── Materials/                         BlockLit.mat / BlockOutline.mat / GridLine.mat（実行時は使わない。§7.2）
 └── Prefabs/
     └── BlockCube.prefab               1m Cube（レイヤ 8 = MrocksBlock）
 ```
+
+> **規模（実測）:** `Runtime/` の `.cs` は **77**、`Tests/` は **43**（EditMode 35 + PlayMode 5 + Fakes 3）、`Editor/` は **0**、`Resources/` のシェーダは **4**。
 
 > **逸脱（`Assets/Mrocks/UI/`）:** 設計時は `UI/`（プレハブ置き場）を作る前提だったが、パネルの中身は
 > `BlockSpec` と実行時データから生成する必要があるため、**プレハブを置かずコードで構築**する（`03` §3.2）。
@@ -353,7 +389,7 @@ Assets/Mrocks/
 | `Boot` | 一時 | `AppRoot` の初期化（サービス束ね、保存ディレクトリ作成、最後のワールド一覧取得） | なし（黒 + スプラッシュ） |
 | `StartupMenu` | 定常 | 起動ウィンドウ。新規作成 / 保存済み読込 / 終了 | `StartupPanel` をユーザー正面 1.5m |
 | `WorldLoading` | 一時 | ファイル読込 + ブロック生成。失敗時は `StartupMenu` にエラー表示で戻る | `StatusBanner`（Loading） |
-| `WorldEditing` | 定常 | 編集モード本体。配置 / パレット / グリッド / 原点 / 保存 / 離脱 | `BlockPalettePanel` + `ToolPanel` + ワールド |
+| `WorldEditing` | 定常 | 編集モード本体。配置 / パレット / グリッド / 遮蔽 SOFT↔HARD / 原点 / 保存 / 離脱 | `BlockPalettePanel` + `ToolPanel` + ワールド |
 | `Confirming` | モーダル | 確認ダイアログ。背面の状態は保持（`WorldEditing` or `StartupMenu`） | `ConfirmDialog` |
 | `Saving` | 一時 | 原子的書き込み。成功で `IsDirty = false` | `StatusBanner` |
 | `Quitting` | 一時 | プラットフォーム終了要求 | — |
@@ -387,6 +423,7 @@ Assets/Mrocks/
 | `WorldEditing` | `ResetOriginRequested` | — | `Confirming(ResetOrigin)` | — |
 | `Confirming(ResetOrigin)` | `ApproveResetOrigin` | — | `WorldEditing` | 原点を現在位置へ更新 + 既存ブロック再配置 + `IsDirty` 更新 |
 | `Confirming(ResetOrigin)` | `Cancel` | — | `WorldEditing` | — |
+| `WorldEditing` | `OcclusionModeChanged(Soft \| Hard)` | — | **同状態（遷移しない）** | `AppRoot.SetOcclusionMode` → `IOcclusionProvider.TryEnable`。**要求値は成否に関わらず保持**（§5.4.2）。結果をトースト。`Off` は UI に無い（コードからのみ） |
 | **`StartupMenu`** | **起動時のオートセーブ検出** | オートセーブが 1 件以上あり、まだ 1 度も尋ねていない | **`Confirming(RestoreAutosave)`（背面は `StartupMenu`）** | `PendingAutosaveWorldId` に「最新 1 件」のワールド ID を入れる。**自動では復元しない**（W-7） |
 | `Confirming(RestoreAutosave)` | `ApproveRestoreAutosave` | 読込成功 | `WorldEditing` | `TryLoadAutosave` → `WorldSession.BeginRestored`（**`IsDirty = true` で開始**）→ `EnterEditingWithRestoredWorld`。読込後オートセーブを削除 |
 | `Confirming(RestoreAutosave)` | `ApproveRestoreAutosave` | 読込失敗 | `StartupMenu` | トースト「読み込めませんでした。破棄しました」。オートセーブを削除 |
@@ -536,8 +573,13 @@ public void BeginRestored(WorldData world)   // IsDirty = true で開始する
 | 確認ダイアログの適用 | `ConfirmDecisionApplier.Apply` を通してのみ状態機械を操作する（§3.7） |
 | 参照解決 | 未設定のシーン参照は `FindAnyObjectByType` で解決（Inspector 配線漏れでも起動する） |
 
-**公開 API（UI から呼ばれる）:** `RequestNewWorld` / `RequestLoadWorld` / `RequestSave` / `RequestLeaveWorld` / `RequestQuit` / `RequestResetOrigin` / `SetGridVisible` / `TryEnableOcclusion`。
-**診断用の公開プロパティ:** `StateMachine` / `Session` / `Repository` / `OcclusionProvider` / `Lifecycle` / `OcclusionEnableResult` / `IsDirty`。
+**公開 API（UI から呼ばれる）:** `RequestNewWorld` / `RequestLoadWorld` / `RequestSave` / `RequestLeaveWorld` / `RequestQuit` / `RequestResetOrigin` / `SetGridVisible` / `SetOcclusionMode(OcclusionMode)` / `TryEnableOcclusion`。
+**診断用の公開プロパティ:** `StateMachine` / `Session` / `Repository` / `OcclusionProvider` / `OcclusionMode` / `OcclusionEnableResult` / `Lifecycle` / `IsDirty`。
+
+> **`SetOcclusionMode`（Phase 14 で追加）:** `ToolPanelView.OcclusionModeChanged` →
+> `AppRoot.SetOcclusionMode` → `IOcclusionProvider.TryEnable(mode)` へ配線する。**要求値は成否に関わらず保持する**
+> （Simulator では `IsSupported == false` で `false` が返るが、トグルを戻すとユーザーの操作が無かったことになる）。
+> 成否は `OcclusionModeLabel.Describe(mode, applied)` のトーストで伝える。詳細は §5.4.2。
 
 > **逸脱:** 設計時は `PlatformServices`（interface を受けて保持する別 `MonoBehaviour`）を置く前提だったが、
 > **`AppRoot` が直接 `IOcclusionProvider` / `IAppLifecycleSource` を持つ**形にした。間接層を 1 段減らすことで
@@ -789,19 +831,22 @@ namespace Mrocks.Platform.Quest.Occlusion
 
 1. `_depthManager == null` → `Debug.LogError` して `false`。
 2. `EnvironmentDepthManager.IsSupported == false` → 1 回だけ `Debug.LogWarning`（「この実行環境では Environment Depth が供給されません」）して `false`。**例外を投げない。** `_depthManager.enabled == true` なら `false` に落とす。
-3. `mode == OcclusionMode.Off` → `Disable()` して `true`（要求は受け付けた）。
-4. `_depthManager.RemoveHands = false` を**明示代入**（`enabled = true` の直前）。
-5. `_depthManager.enabled = true`（`DidEnableDepthManager` を立てる）→ `IsDepthAvailable` が既に true なら即モード確定、そうでなければ **コルーチンで待つ**（ポーリング 0.1 秒、`_depthWaitTimeoutSeconds` で打ち切り）。
-6. 受信開始で `OcclusionShadersMode = mode == Hard ? HardOcclusion : SoftOcclusion`。マテリアルが `SOFT_OCCLUSION` / `HARD_OCCLUSION` キーワードに対応している必要がある（`EnvironmentDepth/OcclusionLit`）。
-7. **`RemoveHands = false` は `Awake` でも強制**する（Inspector の値を信用しない。設計 P6）。
-8. `RunningChanged` は値が変わったときだけ発火（`SetRunning`）。
-9. タイムアウト時は `Mode = Off` / `IsRunning = false` + `LogWarning`。**アプリは止めない**（§5.5）。
+3. **`USE_SCENE` 権限を確認する**（後述）。無ければ `OVRPermissionsRequester.Request` で要求してコルーチンで待ち、許可されたら `TryEnable` をやり直す。拒否 / タイムアウトは警告 1 回で以後要求しない（`ScenePermissionGate`）。
+4. `mode == OcclusionMode.Off` → `Disable()` して `true`（要求は受け付けた）。
+5. `_depthManager.RemoveHands = false` を**明示代入**（`enabled = true` の直前）。
+6. **`_depthManager.OcclusionShadersMode = ToShadersMode(mode)` を `enabled = true` の前に設定**（`Soft → SoftOcclusion` / `Hard → HardOcclusion`）。
+7. `_depthManager.enabled = true`（`DidEnableDepthManager` を立てる）→ `IsDepthAvailable` が既に true なら即モード確定、そうでなければ **コルーチンで待つ**（`DepthWaitScheduler`）。
+8. **待機中は `_OcclusionEnabled`（グローバル float）を 0 のまま**にする。深度が準備できたら（= 受信開始）1 へ切り替え、`Mode` を確定して `SetRunning(true)`。
+9. **`RemoveHands = false` は `Awake` でも強制**する（Inspector の値を信用しない。設計 P6）。
+10. `RunningChanged` は値が変わったときだけ発火（`SetRunning`）。
+11. **タイムアウトしても `Mode` を `Off` にしない。** 警告を 1 回出し、待機は継続する（§5.4.1）。
 
-`Disable()`: `StopWait()` → `Mode = Off` → `OcclusionShadersMode = None` → `enabled = false` → `SetRunning(false)`。
+`Disable()`: `StopWait()` → `Mode = Off` → `OcclusionShadersMode = None` → `enabled = false` → `_OcclusionEnabled = 0` → `SetRunning(false)`。
 
-> **注意（実測）:** `EnvironmentDepthManager._occlusionShadersMode` のシーン値は `2`（SoftOcclusion）だが、
-> `TryEnable(OcclusionMode.Soft)` を呼ぶと `ApplyShadersMode` が **SoftOcclusion を再代入**する（値は変わらない）。
-> `Hard` を要求した場合だけ `HardOcclusion` に切り替わる。既定は `AppRoot._occlusionMode = OcclusionMode.Soft`。
+> **`OcclusionShadersMode` は依然として SDK の標準経路。** SOFT / HARD の**種類**は SDK が管理するグローバルキーワード
+> （`SOFT_OCCLUSION` / `HARD_OCCLUSION`）が決める。MROCKS のシェーダはそのキーワードに対応した
+> `multi_compile` バリアントを持ち、かつ `_OcclusionEnabled == 1` のときだけ遮蔽を掛ける（§7.2）。
+> 既定は `AppRoot._occlusionMode = OcclusionMode.Soft`。
 
 ### 5.4 二重管理を避ける方針（`AROcclusionFeature` の扱い）— **重要**
 
@@ -809,7 +854,7 @@ namespace Mrocks.Platform.Quest.Occlusion
 
 | 系統 | 実体 | 現状（実測） |
 |---|---|---|
-| Meta XR Core SDK 系 | `EnvironmentDepthManager`（`Meta.XR.EnvironmentDepth`）コンポーネント + `EnvironmentDepth/OcclusionLit` シェーダ | シーンに配置済み・`_occlusionShadersMode: 2` / `_removeHands: 0`（`SampleScene.unity` L1163–1164） |
+| Meta XR Core SDK 系 | `EnvironmentDepthManager`（`Meta.XR.EnvironmentDepth`）コンポーネント（＋ SDK の遮蔽シェーダは**使わない**。MROCKS は自前 4 本。§7.2） | シーンに配置済み・`_occlusionShadersMode: 2` / `_removeHands: 0`（`SampleScene.unity` L1184–1185） |
 | AR Foundation / Unity OpenXR Meta 系 | `AROcclusionFeature`（OpenXR Feature）+ `MetaOpenXROcclusionSubsystem` + `AROcclusionManager` / `ARShaderOcclusion` コンポーネント | `AROcclusionFeature` は **Android で `m_enabled: 1`**（`OpenXR Package Settings.asset` L2128–2130）、Standalone は `m_enabled: 0`（L175–177）。コンポーネントはシーンに無い |
 
 **決定: アプリのオクルージョンを制御するのは `EnvironmentDepthManager` 一本。** 根拠と禁止事項を明確化する。
@@ -820,17 +865,58 @@ namespace Mrocks.Platform.Quest.Occlusion
    これらを追加すると AR Foundation 側が同じ `XROcclusionSubsystem` を start/stop し、`EnvironmentDepthManager` と**サブシステムのライフサイクルを取り合う**。これが本当の二重管理。シーンに追加しないことを AGENTS 運用ルールとして明記する。
 3. **禁止: `AROcclusionFeature.m_EnableHandRemoval` を有効にしない。**
    現状 `0`（`OpenXR Package Settings.asset` L187 / L2140）。`EnvironmentDepthManager.RemoveHands` と二重の手除去経路になる。`EnvironmentDepthManager` 側で `RemoveHands = false` 固定にしているので、両方 false で一致させておく。
-4. **シェーダは 1 系統に統一する。** ブロックのマテリアルは `EnvironmentDepth/OcclusionLit`（または `EnvironmentDepth/URP/OcclusionUnlit`）のみを使う。AR Foundation の遮蔽シェーダ（`AR/Basic Occlusion` 系）は使わない。
+4. **シェーダは 1 系統に統一する。ブロックのマテリアルは自前の 4 本のみを使う。** `MROCKS/BlockOccluded`（本体）/ `MROCKS/BlockOutline`（透明度 0% の輪郭）/ `MROCKS/PreviewGlow`（プレビュー輪郭。加算合成）/ `MROCKS/Unlit`（グリッド・原点マーカー・代替）。**SDK の `EnvironmentDepth/OcclusionLit` / `EnvironmentDepth/URP/OcclusionUnlit` も、URP 標準の `Universal Render Pipeline/Unlit` も使わない**（§7.2 / `findings.md` §22）。AR Foundation の遮蔽シェーダ（`AR/Basic Occlusion` 系）は使わない。
 5. **Standalone（Editor/Simulator）では `AROcclusionFeature` が `m_enabled: 0`。** これはそのままにする。Simulator の depth 非供給（W5）と整合する。**Standalone 側を 1 にしない**（Editor で不要なサブシステムを起動しない）。
 
 > **チェックリスト（実装済み・テストで固定）**
 > - [x] `SampleScene` に `AROcclusionManager` コンポーネントが無いこと — PlayMode `SceneSmokeTests.Scene_DoesNotUse_AROcclusionManager`
 > - [x] `AROcclusionFeature Android` が `m_enabled: 1` のままであること（実測 L2130）
 > - [x] `EnvironmentDepthManager._removeHands: 0` のままであること — PlayMode `SceneSmokeTests.EnvironmentDepthManager_RemoveHands_IsFalse`
-> - [x] `EnvironmentDepthManager._occlusionShadersMode: 2` のままであること（実測 L1163）
+> - [x] `EnvironmentDepthManager._occlusionShadersMode: 2` のままであること（実測 L1184）— PlayMode `BlockRenderPlayModeTests.EnvironmentDepthManager_OcclusionShadersMode_IsSoft`
+> - [x] ブロックのマテリアルが自前シェーダを使っていること — PlayMode `BlockRenderPlayModeTests.PlacedBlock_HasMaterialWithNewShaderAndColor` / EditMode `ShaderResolutionRegressionTests`
+> - [x] **`USE_SCENE` 権限の要求経路があること** — EditMode `ScenePermissionGateTests`（12 件）
 >
 > **残る穴:** `Scene_DoesNotUse_AROcclusionManager` は**シーン上の `MonoBehaviour` しか見ない**ので、
 > OpenXR 機能側の `m_enabled` の反転は検出しない。`OpenXR Package Settings.asset` を読むテストは未実装（課題）。
+
+### 5.4.1 `USE_SCENE` 権限の実行時要求（Phase 15・実機で確定した必須要件）
+
+**背景（実機で確定・`findings.md` §26）:** Quest 3 実機の `dumpsys package` で
+`com.oculus.permission.USE_SCENE: granted=false` / `horizonos.permission.USE_SCENE: granted=false` だった。
+`EnvironmentDepthManager.OnEnable` は権限が無いと `provider.SetDepthEnabled(true, ...)` を**呼ばない**ため、
+`_EnvironmentDepthTexture` が永遠に `null` のままで遮蔽が動かない。**アプリ側から要求しない限り深度は届かない。**
+
+| 型 | 責務 | 実装 |
+|---|---|---|
+| `ScenePermissionGate`（純ロジック） | `Unknown → Requesting → Granted / Denied` の状態機械。**生涯 1 回だけ要求**（`ShouldRequest` は `Unknown` のときだけ true）。`Poll` は**常に `Granted` を優先**して返す（`Denied` からの復帰を許す） | `Platform.Quest/Occlusion/ScenePermissionGate.cs` |
+| `DepthWaitScheduler`（純ロジック） | 深度待ちのポーリング間隔を **0.1 → 0.5 → 2 秒**と間引く（`MediumAfterSeconds = 10` / `SlowAfterSeconds = 30`）。タイムアウトは**警告を 1 回出すだけ**の合図に格下げし、**待機は継続** | `Platform.Quest/Occlusion/DepthWaitScheduler.cs` |
+| `EnvironmentDepthOcclusionProvider`（MonoBehaviour） | `IsScenePermissionGranted()` を確認 → `ShouldRequest` なら `OVRPermissionsRequester.Request(new[] { Permission.Scene })` → コルーチンで `Poll` → 許可で `TryEnable` をやり直す | `Platform.Quest/Occlusion/EnvironmentDepthOcclusionProvider.cs` |
+
+- **`OVRPermissionsRequester.Request` は Android の権限ダイアログを出す。** 非同期なので、ダイアログが 30 秒以上開いていても
+  `ScenePermissionGate.RequestTimeoutSeconds = 30` の後は**要求を重ねない**が、`Poll` は**2 秒間隔で観測を続ける**（後から許可されたら拾う）。
+- **`Denied` 確定後も 2 秒間隔で観測を続ける。** 設定画面から許可された場合も拾えるようにするため。
+- **タイムアウトしても `Mode` を `Off` にしない。** 旧実装は 5 秒で諦めていたが、深度は後から届く。`Mode` は**要求値を保持し続ける**。
+- 実機で「権限ダイアログが出る → `pm grant` をセッション中に実行 → 30 秒待たずに許可を検知して深度受信」を確認済み。
+- テスト: `ScenePermissionGateTests`（12 件）/ `DepthWaitSchedulerTests`（18 件）/ `OcclusionShaderKeywordTests`。
+
+### 5.4.2 遮蔽の種類（SOFT / HARD）の切り替え（Phase 14）
+
+`ToolPanelView` に **「遮蔽: ソフト」/「遮蔽: ハード」の 2 択トグル**を置き、`OcclusionModeChanged` →
+`AppRoot.SetOcclusionMode(mode)` → `IOcclusionProvider.TryEnable(mode)` へ配線する。**新しい下位実装は不要**
+（`EnvironmentDepthOcclusionProvider.TryEnable` が `Soft → SoftOcclusion` / `Hard → HardOcclusion` に変換する）。
+
+| 層 | 役割 |
+|---|---|
+| `ToolPanelView` | トグルの**状態だけ**を持つ。`ToggleGroup` は使わない（他を自動 OFF にすると通知が混ざる）。選択色は `Toggle.graphic` の checkmark |
+| `OcclusionModeLabel` | 「遮蔽: ソフト / ハード / オフ / この環境では使えません」の文言を 1 か所に集約 |
+| `AppRoot.SetOcclusionMode` | **要求値は成否に関わらず保持する**（Simulator では `IsSupported == false` で `false` が返るが、トグルを戻さない）。成否はトーストで伝える。`OcclusionMode.Off` は UI に無く、コードからのみ |
+| `EnvironmentDepthOcclusionProvider` | `OcclusionShadersMode` を設定してから `enabled = true`。`_OcclusionEnabled` は「深度受信済み」のラッチで、種類ではない |
+
+- **`_OcclusionEnabled`（グローバル float）と SDK キーワードの役割分担:**
+  - SDK キーワード（`SOFT_OCCLUSION` / `HARD_OCCLUSION`）= **遮蔽の種類**（`EnvironmentDepthManager` が管理）
+  - `_OcclusionEnabled` = **深度テクスチャを受信済みか**（`EnvironmentDepthOcclusionProvider` だけが書く）
+  - MROCKS のシェーダは**両方が揃ったときだけ**遮蔽を掛ける。これで「キーワードは立っているが前処理テクスチャが未生成」という SDK の初回フレームでもブロックが消えない。
+- テスト: `OcclusionModeToggleTests`（10 件）/ `OcclusionGlobalFlagTests`（6 件）/ `OcclusionShaderKeywordTests`（4 件）。
 
 ### 5.5 Simulator（depth なし）フォールバック設計
 
@@ -839,9 +925,10 @@ macOS の Meta XR Simulator は Environment Depth を供給しない（W5: Windo
 | 局面 | 期待挙動 |
 |---|---|
 | 起動 | `EnvironmentDepthManager.IsSupported == false` → 警告ログ 1 回のみ。`TryEnable` は `false` を返す |
-| ブロック描画 | 遮蔽シェーダは「深度テクスチャ未受信時は通常描画」にフォールバックする（`EnvironmentOcclusionURP.hlsl` のキーワード未定義時挙動）。**真っ黒やピンクにならないこと**を PlayMode で確認 |
+| ブロック描画 | 自前シェーダは `_OcclusionEnabled == 0` の間マクロを呼ばないので**通常描画**。**真っ黒やピンクにならないこと**を PlayMode で確認（`BlockRenderPlayModeTests.OcclusionEnabled_IsZero_WhenDepthUnavailable`） |
+| 遮蔽モードのトグル | 「遮蔽: ソフト / ハード」を押すと「この環境では使えません」のトーストが出る。**トグルは押した方のまま**（要求値を保持） |
 | UI | 影響なし |
-| デバッグ表示 | `StatusBanner` ではなく `DebugOverlay`（Editor/Development ビルドのみ）に `Occlusion: unavailable (no depth)` を出す |
+| デバッグ表示 | `DebugOverlay` は作らなかった。`BlockRenderDiagnostics`（`[MROCKS][DIAG]`）が起動時に 1 回、深度・キーワード・GPU テクスチャの実測値を出す |
 | 例外 | **0 件**。`IsSupported` チェックを飛ばして `enabled = true` にすると SDK が `Debug.LogError` を出す（`EnvironmentDepthManager.cs` L164）ので、必ずガードする |
 
 フォールバックの方針: **遮蔽が無いこと以外はフル機能で動く。** 遮蔽は「見た目の品質」であって機能要件ではない、と切り分ける（`wants.md` の要求は「深度を用いたオクルージョンを実装する」であり、非対応環境での代替描画は求めていない）。
@@ -914,14 +1001,17 @@ SampleScene
 ├── EnvironmentDepthManager                （既存。_occlusionShadersMode: 2, _removeHands: 0）
 ├── Directional Light / Global Volume      （既存・維持）
 ├── WorldRoot                              ★WorldRenderer + Blocks の親
-├── GridRoot                               ★GridLineRenderer
+├── GridRoot                               ★GridLineRenderer（床のみ・162 本）+ GridLinesMinor（子）
 │   └── OriginMarker                       ★OriginMarkerRenderer（子なので SetActive で消さない）
 └── MrocksRoot                             ★空 GameObject（論理的なまとめ）
     ├── AppRoot                            ★唯一のエントリポイント。Occlusion/Lifecycle の interface 参照も持つ
     ├── BlockPlacementController           ★配置 / 削除
     ├── BlockPreviewVisual                 ★2 段階プレビュー
+    ├── DeleteHighlightVisual              ★削除モードの赤球ポインタ + 赤い加算輪郭（§7.4）
     ├── BlockRayRouter                     ★IsdkBlockRaySource × 2 を primary として保持
     ├── UIFollow                           ★パネル追従
+    ├── HandVisualVisibility               ★CG の手を既定で非表示（§7.3）
+    ├── BlockRenderDiagnostics             ★実機描画診断（[MROCKS][DIAG]、-450 の後）
     ├── Support                            ★（入れ物）
     │   ├── EnvironmentDepthOcclusionProvider  IOcclusionProvider 実装（A3）
     │   ├── QuestAppLifecycleSource            IAppLifecycleSource 実装（A3）
@@ -967,36 +1057,107 @@ SampleScene
 
 配置レイのヒットマスクは `MrocksLayers.PlacementHitMask = (1 << 0) | BlockMask`（Default + MrocksBlock）。
 
-### 7.2 マテリアル（実装後の実体）
+### 7.2 シェーダ（実装後の実体）— **最重要**
 
-`.mat` アセットは `Assets/Mrocks/Materials/` に 3 つ存在する（`BlockLit.mat` / `BlockOutline.mat` / `GridLine.mat`）。
-**ただしシーンからは参照されておらず、実行時の描画には使われない。** 実行時は `BlockMaterials.Create` が
-`Shader.Find` で **マテリアルを生成**する（`hideFlags = HideAndDontSave`、`enableInstancing = true`）。
-`.mat` アセットは `WorldRendererTests.MaterialAssets_ExistWithExpectedShaders` が「シェーダ名の期待値」を固定するためだけに存在する。
+**MROCKS は自前の 4 シェーダだけを使う。** すべて `Assets/Mrocks/Resources/` 配下で、
+`GraphicsSettings.m_AlwaysIncludedShaders` にも登録済み（`GraphicsSettings.asset` L37–40）。
 
-| 用途 | シェーダ名（文字列定数） | 色プロパティ | 理由 |
-|---|---|---|---|
-| ブロック本体 | `EnvironmentDepth/OcclusionLit`（`BlockMaterials.LitShaderName`） | `_Color` | 遮蔽に対応。URP/BiRP 両対応 |
-| 透明度 0% の輪郭 / プレビュー | `EnvironmentDepth/URP/OcclusionUnlit`（`BlockMaterials.UnlitShaderName`） | `_BaseColor` | 0% でも位置が分かるようにする |
-| グリッド線 / 原点マーカー | `Universal Render Pipeline/Unlit`（`BlockMaterials.GridShaderName`） | `_BaseColor` | 遮蔽不要。線は常に見えていてほしい |
-| フォールバック | `Universal Render Pipeline/Unlit`（`BlockMaterials.FallbackShaderName`） | — | シェーダが見つからないときにピンク（エラー）にしない |
+| 用途 | シェーダ名（文字列定数） | ファイル | ブレンド | 理由 |
+|---|---|---|---|---|
+| ブロック本体 | `MROCKS/BlockOccluded`（`BlockMaterials.LitShaderName`） | `MrocksBlockOccluded.shader` | `Blend One OneMinusSrcAlpha`（乗算済み） | 遮蔽のキーワード（`SOFT_OCCLUSION` / `HARD_OCCLUSION`）を `multi_compile` で持ち、`_OcclusionEnabled` が 1 のときだけ遮蔽を掛ける |
+| 透明度 0% の輪郭 | `MROCKS/BlockOutline`（`BlockMaterials.UnlitShaderName`） | `MrocksBlockOutline.shader` | `Blend SrcAlpha OneMinusSrcAlpha`（通常） | 0% でも位置が分かるようにする。遮蔽は同じく `_OcclusionEnabled` で制御 |
+| プレビュー輪郭（発光） | `MROCKS/PreviewGlow`（`BlockMaterials.PreviewGlowShaderName`） | `MrocksPreviewGlow.shader` | `Blend SrcAlpha One`（**加算合成**）/ `ZWrite Off` / `Cull Front` | URP Unlit には `_EmissionColor` が無く、`_SURFACE_TYPE_TRANSPARENT` は `shader_feature_local` なのでビルドで剥がれ得る。専用シェーダで固定する |
+| グリッド・原点マーカー・代替 | `MROCKS/Unlit`（`BlockMaterials.GridShaderName` / `FallbackShaderName`） | `MrocksUnlit.shader` | — | 遮蔽不要。`Cull Off`。**削除モードの赤球ポインタにも使う**（`Cull Front` だと手前半球が捨てられて見えなくなる） |
 
-**ブレンド方式（実測・重要）:**
+**使わないシェーダ（重要）:**
 
-| シェーダ | Blend | 意味 |
-|---|---|---|
-| `EnvironmentDepth/OcclusionLit` | **`Blend One OneMinusSrcAlpha`**（乗算済み） | `_Color.rgb` をそのまま渡すと **RGB が加算されて明るく飛ぶ**。`BlockAppearanceResolver` が **RGB も α 倍**する |
-| `EnvironmentDepth/URP/OcclusionUnlit` | `Blend SrcAlpha OneMinusSrcAlpha`（通常） | α を掛けない |
+| シェーダ | なぜ使わないか |
+|---|---|
+| **`EnvironmentDepth/OcclusionLit`** | SDK の遮蔽シェーダ。`wants.md` の要件自体は満たせるが、**MROCKS の色・透明度の扱い（SRP Batcher 下でマテリアルを色 × 透明度ごとに持つ）と `_OcclusionEnabled` による「深度未準備なら遮蔽しない」安全弁を自分で持ちたい**ため、同じブレンド規約で自前実装に置き換えた（`findings.md` §20→§22 の経緯） |
+| **`EnvironmentDepth/URP/OcclusionUnlit`** | 同上。輪郭は自前の `MROCKS/BlockOutline` |
+| **`Universal Render Pipeline/Unlit`** | **これが実機不具合の真因**（下記）。ビルドから除外され `Shader.Find` が `null` を返す |
 
-`BlockAppearanceResolver.Resolve(color, alpha01)`:
-- `alpha01 <= 0` → `TransparentOutline`（`OcclusionUnlit`）+ `_BaseColor = linear`（α = `OutlineAlpha = 0.15`）
-- それ以外 → `Lit`（`OcclusionLit`）+ `(_Color.rgb * α, α)`（乗算済みブレンド用に事前乗算）
+**実機 2026-11-29 の不具合と原因（`findings.md` §22）:**
 
+```
+実機ログ:
+  [MROCKS] シェーダ 'Universal Render Pipeline/Unlit' が見つかりません。
+  ArgumentNullException: Parameter name: shader
+    at UnityEngine.Material.CreateWithShader
+    at Mrocks.App.World.BlockMaterials.Create(...)
+    at Mrocks.App.World.GridLineRenderer.EnsureMaterial()
+    at Mrocks.App.World.GridLineRenderer.Rebuild(...)
+    at Mrocks.App.World.WorldRenderer.Render(WorldData world)   ← ★ここで例外
+```
+
+1. URP の `Unlit` はどのマテリアルからも参照されず `m_AlwaysIncludedShaders` にも無いため、**プレイヤービルドから除外**される。
+2. `BlockMaterials.Create` のフォールバック先も同じ `Universal Render Pipeline/Unlit` だったので、両方 `null`。
+3. `new Material(null)` が `ArgumentNullException` を投げ、**`WorldRenderer.Render` の手順 2/3（グリッド再生成）で中断**。
+   手順 4 のブロック描画ループに到達せず、**ブロックが 1 個も作られない**。
+4. エディタでは `Shader.Find` がプロジェクト内の全シェーダを検索できるため**再現しない**（＝「エディタでは正常、実機だけ見えない」の説明）。
+
+**再発防止（触ると壊れる箇所）:**
+
+| 対策 | 実装 |
+|---|---|
+| 必ずビルドに含める | `Assets/Mrocks/Resources/` 配下に置く（`Resources/` は常にビルドへ含まれる）+ `m_AlwaysIncludedShaders` に登録 |
+| 例外を投げない | `BlockMaterials.Create` はシェーダ不在時に **`null` を返す**。呼び出し側は描画をスキップする |
+| グリッドの失敗を隔離 | `WorldRenderer.ApplyFrameDecorations` が `GridLineRenderer.Rebuild` を `try/catch` で囲む（`GridLineRendererTests` に失敗注入 `RebuildFailureForTest` あり） |
+| 失敗を覚えない | `BlockMaterialCache` は **`null` をキャッシュしない**（次回リトライできる） |
+| 回帰テスト | `ShaderResolutionRegressionTests`（14 件）/ `BlockMaterialCacheTests`（10 件）/ `BlockRenderPlayModeTests`（5 件） |
+
+**色の規約（`BlockAppearanceResolver.Resolve`）:**
+
+```csharp
+// MROCKS/BlockOccluded は Blend One OneMinusSrcAlpha（乗算済み）。
+// RGB をそのまま渡すと加算されて明るく飛ぶので、α を掛けてから渡す。
+if (alpha01 <= 0)
+    return (TransparentOutline /* MROCKS/BlockOutline */, linear with a = OutlineAlpha(0.15f));
+
+return (Lit /* MROCKS/BlockOccluded */, new Color(linear.r * alpha, linear.g * alpha, linear.b * alpha, alpha));
+```
+
+`MROCKS/BlockOutline` は通常の α ブレンドなので **α を掛けない**。この違いを間違えると半透明ブロックが白飛びする
+（`WorldRendererTests.Appearance_SemiTransparent_PremultipliesRgb` で固定）。
 色は `PaletteSpec.Linear(color)`（sRGB hex → `Color.linear`）で求める。**Linear 値をハードコードしない。**
 
-**未確認（推測・実機確認が必要）:** `OcclusionLit` は `Tags { "RenderType" = "Opaque" }` かつ ZWrite On のままなので、
-α < 1 の半透明ブロックで**描画順の問題**が出る可能性がある。出た場合は Shader Graph + `EnvironmentOcclusionURP` サブグラフで
-Transparent 版を作る。**この検証は Quest 3 実機が必要**（E1）。→ §10 の実機確認項目。
+**`MaterialPropertyBlock` は使わない（`findings.md` §20 原因 2）:**
+`GraphicsSettings.useScriptableRenderPipelineBatching == true` のとき、`MaterialPropertyBlock` による
+`CBUFFER_START(UnityPerMaterial)` 内プロパティの上書きは**無効**になる（全ブロックがマテリアル初期値の白になった）。
+→ `BlockMaterialCache` が **色 × 透明度（% の整数）× 種別** ごとにマテリアルを1個ずつ遅延生成する。
+キーに `float` を使わない（`AlphaPercent` は `int`）。生成数は最大 9 色 × 101 段階 × 3 種だが、使われた組合せだけ。
+
+### 7.3 CG の手の非表示（`HandVisualVisibility`・Phase 13）
+
+`App/Visuals/HandVisualVisibility.cs`。**既定で CG の手を非表示**（`_hideHandVisuals = true`）。
+
+| 項目 | 内容 |
+|---|---|
+| なぜ必要か | パススルーで現実の手が見えているところへ ISDK の `HandVisual` がボーン追従メッシュを重ねるため、手が二重に見える。`wants.md` の「現実の手を表示する仕組み／CG の手でのオクルージョンは禁止」に合わせる |
+| 単独の API で足りない理由 | `HandVisual.ForceOffVisibility` が面倒を見るのは 1 つの `SkinnedMeshRenderer` だけで、どちらかは `#if ISDK_OPENXR_HAND` で `_skinnedMeshRenderer` / `_openXRSkinnedMeshRenderer` が切り替わる。シーンには両系統が同居している |
+| 対策 | `ForceOffVisibility = true` **+ 両方の `SkinnedMeshRenderer` を明示的に `enabled = false`**（二重の防御）。private フィールドは `System.Reflection` で読む（ランタイムに `SerializedObject` が無いため） |
+| 適用タイミング | `Awake` / `OnEnable` / `Start`（`HandVisual.Start` の後）。**毎フレームは回さない**（`ForceOffVisibility` が追跡中も維持する） |
+| 切替 API | `SetVisualsHidden(bool)`。`AreVisualsHidden` は**設定値**を返す（EditMode では `Awake` が走らないため、適用結果を返すと誤読する） |
+| シーン | `MrocksRoot/HandVisualVisibility`（`_hideHandVisuals: 1`、左右の `HandVisual` を配線済み） |
+| テスト | `HandVisualVisibilityTests`（9 件） |
+
+> **`wants.md` との関係:** CG の手を**描画しない**ので、「CG の手やボーンを用いてのオクルージョン」は構造的に起こり得ない。
+> `EnvironmentDepthManager.RemoveHands = false` により現実の手は深度に含まれ、ブロックを隠す。
+
+### 7.4 削除モードの視覚フィードバック（`DeleteHighlightPlanner` / `DeleteHighlightVisual`・Phase 12）
+
+| 要素 | 値 | 出所 |
+|---|---|---|
+| レイ先端のポインタ | **赤い球・直径 2cm**（`PointerDiameterMeters = 0.02f`）/ 加算量 α 0.85（`PointerAlpha`） | `DeleteHighlightVisual` |
+| ポインタを出す条件 | レイが使える限り常に（何も無い空間を指していても `rayOrigin + forward * 1.5m` に出す） | `DeleteHighlightPlanner.PointerFallbackDistanceMeters` |
+| 削除対象の輪郭 | **赤い加算合成の箱・1.05 倍**（`OutlineScale = 1.05f`）。削除は取り消せないので配置プレビュー（1.04）より大きく | `DeleteHighlightPlanner` |
+| 輪郭の最小帯幅 | 4mm（`OutlineMinBandMeters`）。小さいブロックでも輪郭が見えるように | 同上 |
+| 表示の決定 | **毎フレーム `DeleteHighlightPlanner.Resolve` に決めさせる**。`Place` モードでは必ず `Hidden` を返すので、モードを抜けた瞬間の消し忘れが構造的に起きない | 同上 |
+| 使うシェーダ | 輪郭 = `MROCKS/PreviewGlow`（加算合成・`Cull Front`）/ ポインタ = `MROCKS/Unlit`（`Cull Off`） | 同上 |
+
+> **なぜイベント購読ではなくポーリングか:** モード変更の経路が「パレット UI」「`BlockPlacementController.Mode` の直接代入」「テスト」の 3 つあり、
+> イベントだと経路を 1 つ足したときに購読が漏れる。純ロジックが毎フレーム状態を返す形にして、EditMode で固定した
+> （`DeleteHighlightTests` 18 件）。
 
 ---
 
@@ -1017,11 +1178,17 @@ Transparent 版を作る。**この検証は Quest 3 実機が必要**（E1）�
 | 0 | `PanelView`（各 View の基底） | **あり**（`PanelView.ExecutionOrder = 0`） | 表示のみ。`LateUpdate` で `Canvas.worldCamera` 補正 |
 | 100 | `UnsavedChangesWatcher` | **あり** | ライフサイクルイベント購読（他が初期化された後） |
 | 100 | `UIFollow` | **あり**（`[DefaultExecutionOrder(100)]` 直書き） | パネル追従 |
+| **100** | **`HandVisualVisibility`** | **あり**（`ExecutionOrder = 100`） | **`HandVisual`（実行順 0）の後に CG の手を無効化する。`Start` で `HandVisual.Start` の結果を上書きする**（§7.3） |
+| **100** | **`BlockRenderDiagnostics`** | **あり**（`ExecutionOrder = 100`） | **他の `MROCKS` コンポーネントの `Awake` が終わってから、起動時の実測値を 1 回だけ `[MROCKS][DIAG]` で出す** |
+
+**相対順序の要点:**
+- `HandVisualVisibility` は `HandVisual`（0）より後でなければならない。**`HandVisual.Start()` が `UpdateVisibility()` でレンダラを触る**ため、`Awake` だけでは上書きされる。
+- `BlockRenderDiagnostics` は `AppRoot`（-450）と `WorldRenderer` / `BlockPlacementController` の初期化が済んだ後に動く必要がある。
 
 **設計書 §8 との不一致（実測）:** 設計時の表にあった `PlatformServices`（-500）は**存在しない**（§5.7）。
 また `WorldRenderer` / `BlockPreviewVisual` には `ExecutionOrder` 定数と XML doc のコメントはあるが
 **`[DefaultExecutionOrder]` 属性が付いていない**。両者とも `BlockPlacementController.Update` から
-同期呼び出しされるため順序に依存せず、実害は無い。**属性を足すか、定数を消すかを決めるのが課題。**
+同期呼び出しされるため順序に依存せず、実害は無い。**属性を足すか、定数を消すかを決めるのが課題**（`00-index.md` N2）。
 
 `Boot` 完了条件: 上記すべての `Awake` が終わり、`AppRoot.Start` で
 `_stateMachine.NotifyInitialized(IsInitialized)` → `TryEnableOcclusion()` を呼ぶ（`Boot` → `StartupMenu`）。
@@ -1050,13 +1217,21 @@ Transparent 版を作る。**この検証は Quest 3 実機が必要**（E1）�
 Simulator（macOS）は Environment Depth を供給しない（W5）ため、以下は **Quest 3 実機でのみ**判定できる。
 設計としては「判定できていない」ことを明示し、PlayMode テストの対象外とする。
 
-| # | 項目 | なぜ Simulator で判定できないか | 関連 |
-|---|---|---|---|
-| H1 | **日本語フォントが表示されるか** | `UiFont` は `Font.CreateDynamicFontFromOSFont` で OS フォントを要求する。macOS は `Hiragino Sans` で解決できるが、**Android に `Noto Sans CJK JP` / `Droid Sans Fallback` がある保証はない**。解決できないと豆腐（□）になる | `03` §3.2 |
-| H2 | **グリッド線の視認性** | `MeshTopology.Lines` は 1px 固定。Simulator の描画解像度と HMD の実解像度・レンズ収差で見え方が違う | `04` T7 |
-| H3 | **半透明ブロックの描画順** | `OcclusionLit` は ZWrite On / `RenderType=Opaque` のまま。α < 1 で前後関係が破綻しないかは実機の深度テクスチャが要る | `01` §7.2 |
-| H4 | **遮蔽そのものの見た目**（Soft / Hard） | depth が供給されない | `01` §5.5 |
-| H5 | **`Canvas.worldCamera` の `LateUpdate` 補正が安定するか** | `PointableCanvas` が `OnEnable` で `worldCamera` を上書きする。実機のフレーム順で競合しないかは未確認 | `03` §3.2 |
-| H6 | **フォーカス往復時に配置が復活しないか** | `PlacementGate` で論理的に防いでいるが、Universal Menu の実際のイベント順は実機依存 | `03` §2.3 |
-| H7 | **Depth API の近距離精度（0.2m 未満）** | 実機のみ。`_minimumPlacementDistance = 0.3m` で回避しているが、境界の見え方は未確認 | `03` §4.5 |
-| H8 | **削除モードで「何が消えるか」の視覚フィードバックが無い** | 設計上の未解決（削除モードでは配置プレビューを出さない）。実機で誤削除が起きるかは運用次第 | `03` §1.6 |
+> **実機確認の結果（2026-11-30）:** H1（日本語表示）/ H4（遮蔽）は実機で確認済み、H2 / H8 は**解消済み**。H3 は SOFT 遮蔽つきの描画を確認済みで詳細のみ未検証。H5 / H6 / H7 は残る。
+
+| # | 項目 | なぜ Simulator で判定できないか | 状態 | 関連 |
+|---|---|---|---|---|
+| H1 | **日本語フォントが表示されるか** | `UiFont` は `Font.CreateDynamicFontFromOSFont` で OS フォントを要求する。macOS は `Hiragino Sans` で解決できるが、**Android に `Noto Sans CJK JP` / `Droid Sans Fallback` がある保証はない**。解決できないと豆腐（□）になる | **実機で日本語が表示されることを確認済み。残るのは他言語端末での確認** | `03` §3.2 |
+| H2 | ~~グリッド線の視認性~~ | `MeshTopology.Lines` は 1px 固定で遠方が潰れる | **解決済み: 板ポリゴン化（`GridMeshBuilder.CreateRibbon` が既定）+ 主線 6mm / 補助線 2.5mm + 濃淡** | `04` T7 / §7.1 |
+| H3 | **半透明ブロックの描画順** | `MROCKS/BlockOccluded` は透明パス（`renderQueue = 3000`）で描く。α < 1 で前後関係が破綻しないかは実機の深度テクスチャが要る | **実機で SOFT 遮蔽つきの描画を確認済み。より細かい前後関係は未検証** | `01` §7.2 |
+| H4 | ~~遮蔽そのものの見た目（Soft / Hard）~~ | depth が供給されない | **解決済み（実機）: `USE_SCENE` 許可後に深度が届き、SOFT 遮蔽が動くことを `[MROCKS][DIAG]` ログで確認** | `01` §5.4.1 |
+| H5 | **`Canvas.worldCamera` の `LateUpdate` 補正が安定するか** | `PointableCanvas` が `OnEnable` で `worldCamera` を上書きする。実機のフレーム順で競合しないかは未確認 | 未確認（パネルは表示されているので実害は観測されていない） | `03` §3.2 |
+| H6 | **フォーカス往復時に配置が復活しないか** | `PlacementGate` で論理的に防いでいるが、Universal Menu の実際のイベント順は実機依存 | 未確認 | `03` §2.3 |
+| H7 | **Depth API の近距離精度（0.2m 未満）** | 実機のみ。`_minimumPlacementDistance = 0.3m` で回避しているが、境界の見え方は未確認 | 未確認 | `03` §4.5 |
+| H8 | ~~削除モードで「何が消えるか」の視覚フィードバックが無い~~ | 設計上の未解決だった | **解決済み: `DeleteHighlightPlanner` / `DeleteHighlightVisual`（赤球 2cm + 赤い輪郭 1.05 倍）** | §7.4 |
+
+### 10.1 実機での既知の残課題
+
+| # | 項目 | 内容 |
+|---|---|---|
+| R1 | `com.oculus.vrshell` が「MR ホームワールドでない」としてシェル側の深度レイヤを pause する | `findings.md` §26 の「原因 2」。**アプリ側のプロバイダは止まらず `IsDepthAvailable` は true のまま**なので遮蔽は動く。シェル側レイヤの扱いは未調査（`00-index.md` N15） |

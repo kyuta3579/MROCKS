@@ -1,7 +1,7 @@
 # 04 — 実装計画 / テスト戦略 / `unity` CLI コマンド集
 
-> **本書の状態:** Phase 8（設計書同期）で実装結果に合わせて更新済み。**T0〜T12 はすべて完了**（T12-3 の設計書更新は本作業）。
-> 設計時の想定と実装が違う箇所は `> **逸脱:**` として理由付きで明記する。実測のテスト数は §3 に記載。
+> **本書の状態:** Phase 8（設計書同期）で実装結果に合わせて更新済み。**Phase 10〜15（2026-11-30）の変更を反映済み。**
+> **T0〜T12 はすべて完了**（T12-3 の設計書更新は本作業）。実測のテスト数は §3 に記載（EditMode **477** / PlayMode **27**）。
 
 ---
 
@@ -161,14 +161,14 @@ unity command test list --mode editor
 
 | # | タスク | ファイル | テスト |
 |---|---|---|---|
-| T5-1 | `IOcclusionProvider` / `OcclusionMode` / `IAppLifecycleSource` / `IPlatformInfo` | `Platform.Abstractions/`（**4 ファイル**） | — |
+| T5-1 | `IOcclusionProvider` / `OcclusionMode` / `IAppLifecycleSource` / `IPlatformInfo` / **`OcclusionGlobals`** / **`OcclusionDiagnostics`** | `Platform.Abstractions/`（**6 ファイル**） | — |
 | T5-2 | `EnvironmentDepthOcclusionProvider` | `Platform.Quest/Occlusion/` | I7, I8（フェイクで） |
 | T5-3 | `QuestAppLifecycleSource`（`OVRManager` の static イベントを購読） | `Platform.Quest/Lifecycle/` | — |
 | T5-4 | `QuestRigAutoWiring` | `Platform.Quest/Rig/` | T0-2 の再発防止 |
 | T5-5 | `QuestPlatformInfo` | `Platform.Quest/` | — |
 | T5-6 | `IOcclusionProvider` の契約テスト用フェイク | `Tests/EditMode/Fakes/FakeOcclusionProvider.cs` | I7, I8 |
 
-> **逸脱（T5-1）:** 設計時は `IWorldClock` もここに含めていたが、T3-6 のとおり Core へ移した。`Platform.Abstractions` の実体は 4 ファイル。
+> **逸脱（T5-1）:** 設計時は `IWorldClock` もここに含めていたが、T3-6 のとおり Core へ移した。Phase 14–15 で `OcclusionGlobals`（`"_OcclusionEnabled"` の定数）と `OcclusionDiagnostics`（診断 DTO / `IOcclusionDiagnosticsSource`）を追加し、**`Platform.Abstractions` の実体は 6 ファイル**。
 
 **`EnvironmentDepthOcclusionProvider` の単体テスト方針:** `EnvironmentDepthManager` は `MonoBehaviour` で `IsSupported` が static なので、EditMode から直接叩くと環境依存になる。**`IOcclusionProvider` の契約テストはフェイク実装（`FakeOcclusionProvider`）に対して行い、Quest 実装は PlayMode のスモークテスト（例外が出ないこと）に留める。**
 
@@ -220,40 +220,67 @@ unity command gameobject find --name "Selector"
 
 | # | タスク | ファイル |
 |---|---|---|
-| T7-1 | `BlockViewPool`（1m Cube プレハブのプール）+ `BlockView` + `BlockMaterials` | `App/World/` |
-| T7-2 | `WorldRenderPlanner`（純ロジック）+ `WorldRenderer`（`WorldData` → シーン構築、`02` §6） | `App/World/` |
-| T7-3 | `GridLineSpec`（98 本の線分）+ `GridMeshBuilder` + `GridLineRenderer`（ON/OFF） | `App/World/` |
+| T7-1 | `BlockViewPool`（1m Cube プレハブのプール）+ `BlockView` + `BlockMaterials` + **`BlockMaterialCache`** | `App/World/` |
+| T7-2 | `WorldRenderPlanner`（純ロジック）+ `WorldRenderer`（`WorldData` → シーン構築、`02` §6。**グリッド失敗を try/catch で隔離**） | `App/World/` |
+| T7-3 | `GridLineSpec`（**162 本**の線分）+ `GridMeshBuilder`（`Create` / **`CreateRibbon`**）+ `GridLineRenderer`（ON/OFF・**主線/補助線の 2 ドローコール**） | `App/World/` |
 | T7-4 | `BlockAppearanceResolver`（色 × 透明度 → マテリアル種別 + 色） | `App/World/` |
 | T7-5 | `OriginMarkerRenderer`（原点の十字） | `App/World/` |
-| T7-6 | `.mat` アセット 3 つ（`BlockLit` / `BlockOutline` / `GridLine`） | `Materials/` |
+| T7-6 | **自前シェーダ 4 本**（`Resources/`）: `MrocksBlockOccluded` / `MrocksBlockOutline` / `MrocksPreviewGlow` / `MrocksUnlit` | `Resources/` |
+| **T7-7** | **`DeleteHighlightPlanner` + `DeleteHighlightVisual`**（削除モードの赤球ポインタ + 赤い加算輪郭） | `App/Interaction/` |
 
-**グリッド線の仕様（`wants.md`「0.5m 刻みの線を、xyzそれぞれで表示」）:**
+**グリッド線の仕様（実装後・2026-11-30 時点）:**
 
-`GridSpec` の値（X/Z: ±10 セル = ±5.0m、Y: 0..6 セル = 0..3.0m）に従い、**描画する面を 3 枚に限定**する。全空間に格子を張ると線が数百本になり、Quest 3 のモバイル GPU では無駄。
+**配置の刻み（0.5m）と、目安の線の刻み（0.25m）は別物。** 線は「置ける場所」ではなく「距離の目安」。
 
-| 面 | 位置 | 線の内容 | 本数 |
-|---|---|---|---|
-| 床グリッド | `Y = 0` 平面 | **X 軸方向**の線: `Z = -5.0..+5.0` を 0.5m 刻み（21 本）<br>**Z 軸方向**の線: `X = -5.0..+5.0` を 0.5m 刻み（21 本） | 42 |
-| 縦面 1 | `Z = 0` 平面 | **X 軸方向**の線: `Y = 0..3.0` を 0.5m 刻み（7 本）<br>**Y 軸方向**の線: `X = -5.0..+5.0` を 0.5m 刻み（21 本） | 28 |
-| 縦面 2 | `X = 0` 平面 | **Z 軸方向**の線: `Y = 0..3.0` を 0.5m 刻み（7 本）<br>**Y 軸方向**の線: `Z = -5.0..+5.0` を 0.5m 刻み（21 本） | 28 |
+| 項目 | 値 |
+|---|---|
+| 線の刻み | **0.25m**（`GridSpec.DisplayLineStepMeters`） |
+| 範囲 | **X/Z ±10.0m**（`DisplayHalfStepsX/Z = 40`） |
+| 総本数 | **162 本**（主線 82 + 補助線 80。**床のみ**） |
+| 縦面 | **廃止**（`BuildPlaneZ` / `BuildPlaneX` は存在しない） |
+| 主線 | 0.5m の倍数。**α 0.55 / 幅 6mm** |
+| 補助線 | 0.25m で 0.5m の倍数でない位置。**α 0.12 / 幅 2.5mm** |
+| 床からの浮かせ | **1mm** |
+| 描画方式 | **板ポリゴンが既定**（`GridMeshBuilder.CreateRibbon`。`MeshTopology.Lines` は `_useLineTopology` で切替可能な旧方式） |
+| マテリアル | `MROCKS/Unlit`、主線・補助線で**別マテリアル（2 ドローコール）** |
+| ON/OFF | `Renderer.enabled`（`SetActive` ではない） |
 
-これで **X / Y / Z の 3 軸すべての方向の線**が表示され、`wants.md` の「xyzそれぞれで表示」を満たす。合計 98 本。`LineRenderer` を 98 個置かず、**1 メッシュに全線を結合**して 1 ドローコールで描く（`MeshFilter` + `MeshRenderer`、`MeshTopology.Lines`）。
+**本数はリテラルで書かない。** `GridLineSpec` が `GridSpec` の定数から `2 * DisplayHalfStepsZ + 1 = 81` などで算出する
+（`GridLineRendererTests.GridLineSpec_LineCounts_AreDerivedFromGridSpec` / `..._Total_IsOneHundredSixtyTwo` で固定）。
 
-**本数はリテラルで書かない。** `GridLineSpec` が `GridSpec` の定数から `2 * DisplayHalfCellsZ + 1` などで算出する
-（`GridLineRendererTests.GridLineSpec_LineCounts_AreDerivedFromGridSpec` で固定）。
+**ON/OFF は `Renderer.enabled` を切り替える（`gameObject.SetActive` ではない）。**
+`SetActive(false)` にするとこの GameObject 自体が `GameObject.Find` / `FindAnyObjectByType` から消え、
+UI のトグルや `WorldRenderer.SetGridVisible` がグリッドへ再アクセスできなくなる（実測で踏んだ）。
+**`OriginMarker` が `GridRoot` の子**なので、`GridRoot` を `SetActive(false)` にすると原点十字まで消える。
 
-- 線の太さは `MeshTopology.Lines` では 1px 固定（プラットフォーム依存）。視認性が不足する場合は細い板ポリゴン（幅 0.005m）に切り替える。**この判断は実機で行う**（`01` §10 H2）。
-- マテリアルは URP Unlit（遮蔽なし）。`_BaseColor` は `#FFFFFF` α 0.25。
-- **ON/OFF は `Renderer.enabled` を切り替える（`gameObject.SetActive` ではない）。**
-  `SetActive(false)` にするとこの GameObject 自体が `GameObject.Find` / `FindAnyObjectByType` から消え、
-  UI のトグルや `WorldRenderer.SetGridVisible` がグリッドへ再アクセスできなくなる（実測で踏んだ）。
-  **`OriginMarker` が `GridRoot` の子**なので、`GridRoot` を `SetActive(false)` にすると原点十字まで消える。
+**補助線は子 GameObject（`GridLinesMinor`）に置く。** 主線と同じ GameObject に 2 つ目の `MeshRenderer` は付けられない。
+**`GridLineRenderer` コンポーネントは子に付けない**（`FindAnyObjectByType` が 2 個見つける）。
+`GridLineRendererTests.GridLineRenderer_MinorChild_HasNoGridLineRendererComponent` で固定。
 
-> **逸脱（T7-3 / T7-4）:** 設計時の「`GridLineRenderer.gameObject.SetActive(bool)`」は上記の理由で `Renderer.enabled` に変更。
+> **逸脱（T7-3 / T7-4・重要）:** 設計時は「1 メッシュ 1 ドローコールの `MeshTopology.Lines`」だったが、実装は次の 3 点で変えた。
+> 1. **板ポリゴン（`CreateRibbon`）が既定。** `MeshTopology.Lines` は 1px 固定で、±10m まで広げると 0.25m 間隔が遠方で潰れてモアレになる（`findings.md` §23）。
+> 2. **主線と補助線を別メッシュ・別マテリアルに**（2 ドローコール）。全線が同じ太さ・濃さだと 0.25m の細かさがノイズに見え、0.5m の配置単位が読めない。
+> 3. **縦面を廃止**（床のみ）。原点が足下なので `Z=0` / `X=0` の縦面が視界を壁のように塞いでいた（`findings.md` §19.1）。
+>
 > またマテリアルは `.mat` アセットをシーンから参照するのではなく、**`Shader.Find` で実行時生成**する
 > （`.mat` はシェーダ名の期待値を固定するテストにだけ使う。§`01` §7.2）。
 
+**T7-6 のシェーダ（自前 4 本・すべて `Assets/Mrocks/Resources/` 配下 + `m_AlwaysIncludedShaders` 登録済み）:**
+
+| 用途 | シェーダ名 | ファイル |
+|---|---|---|
+| ブロック本体 | `MROCKS/BlockOccluded` | `MrocksBlockOccluded.shader` |
+| 透明度 0% の輪郭 | `MROCKS/BlockOutline` | `MrocksBlockOutline.shader` |
+| プレビュー輪郭（加算合成） | `MROCKS/PreviewGlow` | `MrocksPreviewGlow.shader` |
+| グリッド・原点マーカー・代替 | `MROCKS/Unlit` | `MrocksUnlit.shader` |
+
+> **SDK の `EnvironmentDepth/OcclusionLit` / `EnvironmentDepth/URP/OcclusionUnlit` と URP 標準の
+> `Universal Render Pipeline/Unlit` は使わない。** URP 標準 Unlit はビルドから除外され `Shader.Find` が実機で `null` を返し、
+> `new Material(null)` の例外が `WorldRenderer.Render` を中断して**ブロックが描画されない**不具合になった（`findings.md` §22）。
+> `Resources/` 配下は常にビルドに含まれる。詳細は `01` §7.2。
+
 **完了条件（達成済み）:** グリッドの ON/OFF が UI から切り替わり、OFF で描画負荷が下がる（`diagnostics get_performance`）。
+実機で 0.25m 刻みと 0.5m 主線が読み分けられることを確認済み。
 
 ---
 
@@ -332,8 +359,8 @@ unity command build status
 
 | # | タスク | 実装結果 |
 |---|---|---|
-| T11-1 | EditMode の全テストを通す | 完了（**339 件 / 全通過**） |
-| T11-2 | PlayMode のスモークテストを通す | 完了（**21 件 / 全通過**） |
+| T11-1 | EditMode の全テストを通す | 完了（**477 件 / 全通過**） |
+| T11-2 | PlayMode のスモークテストを通す | 完了（**27 件 / 全通過**） |
 | T11-3 | `console get --level error` が空 | **既知の Depth 警告 2 件のみ**（macOS は depth 非供給。設計上の正常系） |
 | T11-4 | `capture game_view` でスクリーンショットを取得し、目視確認 | 完了 |
 
@@ -345,8 +372,20 @@ unity command build status
 |---|---|---|
 | T12-1 | `code-reviewer` にレビューを依頼 | 3 回実施（Phase 3 / 4-5 / 再レビュー） |
 | T12-2 | Blocking 指摘を解消 | 完了（B-1 原点再設定 / B-2 積み上げ / B-1`WriteAtomic` データ消失 の 3 件を解消） |
-| T12-3 | `docs/00-index.md` §5 の課題を更新 | **本作業（Phase 8）で実施** |
-| T12-4 | `pwf_check` で全フェーズ完了を確認 | Phase 8 の完了時 |
+| T12-3 | `docs/00-index.md` §5 の課題を更新 | 完了（Phase 8 / **Phase 10〜15 は本作業で反映**） |
+| T12-4 | `pwf_check` で全フェーズ完了を確認 | 完了 |
+
+**Phase 10〜15 で実装したもの（T13〜T18 相当・記録）:**
+
+| # | 内容 | 追加された型 / ファイル |
+|---|---|---|
+| T13 | 持ち手プレビューを原寸の 1/10、配置プレビューを設定透明度 + 発光輪郭に | `BlockPreviewVisual.HandPreviewScale` / `HandOutlineMinBandMeters` / `BlockAppearanceResolver.ResolvePreviewOutline` |
+| T14 | グリッドを 0.25m 刻み・±10m・162 本・主線/補助線・板ポリゴンに | `GridSpec` / `GridLineSpec` / `GridMeshBuilder.CreateRibbon` / `GridLineRenderer` |
+| T15 | ブロック非描画の診断と真因修正（シェーダのビルド除外） | `BlockRenderDiagnostics` / `BlockMaterialCache` / `Resources/` の 4 シェーダ / `BlockMaterials` の null 契約 / `WorldRenderer` の隔離 |
+| T16 | 削除モードの視覚フィードバック | `DeleteHighlightPlanner` / `DeleteHighlightVisual` |
+| T17 | CG の手の非表示 | `HandVisualVisibility` |
+| T18 | 遮蔽 SOFT / HARD のメニュー切り替え | `ToolPanelView.OcclusionModeChanged` / `OcclusionModeLabel` / `AppRoot.SetOcclusionMode` |
+| T19 | `USE_SCENE` 権限の実行時要求 + 深度待ちの継続 | `ScenePermissionGate` / `DepthWaitScheduler` / `OcclusionGlobals` / `OcclusionDiagnostics` |
 
 **実装中に追加された設計外のタスク（記録）:**
 
@@ -357,6 +396,11 @@ unity command build status
 | `AutosaveCleanup` | FIX-D（破棄後のオートセーブ再提示） |
 | `PlacementGate` | N-1（フォーカス往復で背面配置が復活） |
 | `BeginRestored` | W-7（復元直後の `IsDirty`） |
+| `Resources/` の自前シェーダ 4 本 | シェーダのビルド除外で実機にブロックが描かれない（`findings.md` §22） |
+| `BlockMaterialCache` | `MaterialPropertyBlock` が SRP Batcher で無効（全ブロックが白になる） |
+| `BlockRenderDiagnostics` | 実機でしか再現しない不具合を実機ログ 1 回で確定するため |
+| `ScenePermissionGate` / `DepthWaitScheduler` | `USE_SCENE` 権限が無く深度が永遠に届かない（`findings.md` §26） |
+| `OcclusionGlobals` | シェーダ名・プロパティ名を App と Quest の両方から参照するが、依存を逆流させないため |
 
 ---
 
@@ -390,41 +434,55 @@ T0 ─┬─> T1 ─┬─> T2 ─┬─> T3 ─┬─> T4 ─┬─> T6 ──>
 
 **PlayMode を最小にする理由:** Simulator の挙動が実機と異なり（depth 無し）、PlayMode テストが不安定になりやすい。**ロジックは EditMode で厚く、PlayMode は「壊れていないこと」の確認に絞る。**
 
-### 3.2 EditMode テスト一覧（実測: **339 件 / 25 クラス**）
+### 3.2 EditMode テスト一覧（実測: **477 件 / 35 クラス**）
 
-`MROCKS.Tests.EditMode` に置く。**`grep -c "\[Test\]"` の実測値**（`[TestCase]` は使っていない）。
+`MROCKS.Tests.EditMode` に置く。**`grep -c "\[Test\]"` は 462 になるが、`[TestCase]` を 15 個使っているため総件数は 477。**
+`unity command test list --mode editor` の件数を正とする。
 
 | クラス | 件数 | 主な検証（D / I 番号は `02` §7 / `03` §7） |
 |---|---|---|
-| `WorldRepositoryTests` | **32** | D7 / D9 / D10 / D15 / D20 / D21。原子的書き込みの全失敗経路（`Save_ReplaceAndPromoteBothFail_OldFileSurvives` / `Save_UnrecoverableFailure_KeepsTmpAsLastCopy`）、`Save_Failure_DoesNotStampTimestamps`、`NewWorldId_*`、`Paths_AreUnderRootDirectory` |
 | `AppStateMachineTests` | **36** | `01` §3.2 の遷移表 1 行 1 テスト + 不正遷移の無視 + `ResetOrigin` の拒否 |
+| `WorldRepositoryTests` | **32** | D7 / D9 / D10 / D15 / D20 / D21。原子的書き込みの全失敗経路（`Save_ReplaceAndPromoteBothFail_OldFileSurvives` / `Save_UnrecoverableFailure_KeepsTmpAsLastCopy`）、`Save_Failure_DoesNotStampTimestamps`、`NewWorldId_*`、`Paths_AreUnderRootDirectory` |
+| `GridLineRendererTests` | **32** | `GridSpec_DisplayLineStep_IsQuarterMeter` / `GridSpec_DisplayRange_IsTenMeters` / `GridLineSpec_Total_IsOneHundredSixtyTwo` / `MajorAndMinor_AddUpToTotal` / `ContainsNoVerticalLines` / `AllSegments_AreOnFloorPlane` / `DefaultsToRibbonTopology` / `UsesSeparateMaterialsForMajorAndMinor` / `SetVisible_DoesNotRebuildMesh` |
 | `BlockPlacementTests` | **24** | `Resolve` のフォールバック / **`Resolve_BlockTopFace_PlacesOneCellAbove`（積み上げ）** / `FacingNormal` 反転 / **`Resolve_DeleteMode_*`** / `TriggerOverUI_DoesNotAddBlock` |
+| `BlockPreviewVisualTests` | **21** | 持ち手 30cm / **原寸の 1/10** / 配置プレビューが**設定された透明度**を使う（`[TestCase(100/50/0)]`） / 発光輪郭 / `MrocksPreview` レイヤ / 非表示規則 |
 | `BlockRaySelectorTests` | **19** | I3 / I4 / I15。移動のみで選択、`TryConsumePlacementTrigger` の消費セマンティクス、UI 上で捨てる（I14） |
+| `WorldRendererTests` | **18** | `WorldRenderPlanner` のスキップ規則、`BlockAppearanceResolver` の**乗算済み RGB**、`BlockViewPool`、グリッド失敗の隔離 |
+| `DepthWaitSchedulerTests` | **18** | ポーリング間隔 0.1 → 0.5 → 2 秒、**タイムアウトしても `Mode` を `Off` にしない**、遅れて届いたら遮蔽が有効になる（`EnvironmentDepthProviderWaitPolicyTests` を含む） |
+| `DeleteHighlightTests` | **18** | 赤球ポインタの位置・直径 2cm / 赤い輪郭 1.05 倍 / `Place` モードでは必ず `Hidden` / 最小帯幅 4mm（`[TestCase]` 5 個を含む） |
 | `WorldSessionTests` | **17** | 指紋方式、D18（参照共有しない）、`BeginRestored` 系は `AutosaveRestoreTests` 側 |
-| `WorldRendererTests` | **17** | `WorldRenderPlanner` のスキップ規則、`BlockAppearanceResolver` の**乗算済み RGB**、`BlockViewPool`、`MaterialAssets_ExistWithExpectedShaders` |
-| `GridRebaseTests` | **16** | D11 / D12 / D13 / D14 / D16 / D17。`SnapEpsilon` の共有、`RebaseWorld` |
 | `WorldFileMapperTests` | **16** | D7 / D8 / D9、mm 往復、構造検証 |
-| `GridLineRendererTests` | **14** | `GridLineSpec` の本数（42 / 28 / 28 = 98）が `GridSpec` 由来であること、`SetVisible` でメッシュ再生成しない、`Rebuild` が Frame に追従 |
-| `AutosaveRestoreTests` | **13** | W7（`RequestRestoreAutosave` / `Approve` / `Decline` / `BeginRestored` / 文言の虚偽禁止） |
+| `GridRebaseTests` | **16** | D11 / D12 / D13 / D14 / D16 / D17。`SnapEpsilon` の共有、`RebaseWorld` |
+| `ShaderResolutionRegressionTests` | **14** | **`Resources/` の 4 シェーダが解決できること** / シェーダ不在時に `Create` が `null` を返して**例外を投げない**こと / フォールバックが `MROCKS/Unlit` であること / `BlockMaterials` の定数が実ファイル名と一致すること |
 | `PanelPlacementTests` | **13** | 距離 / yOffset / 水平維持 / 60° 判定 / `NeedsRepositionByPosition` |
+| `AutosaveRestoreTests` | **13** | W7（`RequestRestoreAutosave` / `Approve` / `Decline` / `BeginRestored` / 文言の虚偽禁止） |
+| `ScenePermissionGateTests` | **12** | I26。`Unknown → Requesting → Granted / Denied` / 二重要求しない / `Poll` が `Granted` を優先（`Denied` から復帰）/ 30 秒タイムアウト |
 | `GridSnapperTests` | **12** | `02` §5.6 の例 1・例 2 + D17（yaw 90 で 1 セル手前に落ちない） |
 | `BlockDataTests` | **12** | D4 / D5 / D6 / D8 + `Clone_IsIndependent` + `Int3` 等価 |
-| `IsdkBlockRaySourceTests` | **11** | I1 / I6。購読・解除・トリガー消費（`TriggerLatch`） |
-| `BlockPreviewVisualTests` | **11** | 持ち手 30cm / 配置プレビューのセル追従 / `MrocksPreview` レイヤ / 非表示規則 |
 | `OcclusionProviderContractTests` | **11** | I7 / I8（`FakeOcclusionProvider`） |
-| `ConfirmDialogTests` | **10** | `ConfirmResponsePlanner` の ResetOrigin 経路 / 文言 / `Machine_ResolveConfirm_OnResetOrigin_IsStillRejected` |
+| `IsdkBlockRaySourceTests` | **11** | I1 / I6。購読・解除・トリガー消費（`TriggerLatch`） |
 | `UnsavedChangesTests` | **10** | I11 / I12 / W7-3（`AutosaveThrottle`） |
-| `PaletteModeAndSizeTests` | **9** | **配置/削除モードトグル** / **3 軸独立** / クランプ |
+| `OcclusionModeToggleTests` | **10** | I23 / I24。SOFT / HARD の 2 択、`SetIsOnWithoutNotify` で再発火しない、**成否に関わらず要求値を保持** |
+| `ConfirmDialogTests` | **10** | `ConfirmResponsePlanner` の ResetOrigin 経路 / 文言 / `Machine_ResolveConfirm_OnResetOrigin_IsStillRejected` |
+| `BlockMaterialCacheTests` | **10** | 色 × 透明度（% の整数）× 種別でキャッシュ / **`null` をキャッシュしない** / `Dispose` |
+| `PaletteModeAndSizeTests` | **9** | **配置/削除モードトグル** / **3 軸独立** / クランプ / 削除トグルの警告色 |
+| `HandVisualVisibilityTests` | **9** | I29。既定で非表示 / `ForceOffVisibility` + 両系統の `SkinnedMeshRenderer` / `SetVisualsHidden(false)` で復帰 / `AreVisualsHidden` は設定値を返す |
 | `ConfirmResponseMatrixTests` | **8** | 理由 × ボタンの全組み合わせ + **enum 件数の固定** + Applier 経由の本番経路 |
 | `BlockSpecTests` | **8** | D1 / D2 / D3 / D16（`SnapEpsilon` が十分小さい） |
+| `BlockRenderDiagnosticsTests` | **8** | 診断ログの書式（`[MROCKS][DIAG]`）/ `Verbose` で (B)(C) を切れる / 参照欠落でも例外を投げない（`BlockLayerAssignmentTests` を含む） |
 | `DiscardAutosaveCleanupTests` | **7** | W7-4（対象 1 件だけ削除・他は残る・保存済みファイルは消さない） |
 | `PlacementGateTests` | **6** | I16（状態 × モーダル × ゲートの全組み合わせ） |
+| `OcclusionGlobalFlagTests` | **6** | I25。`_OcclusionEnabled` は「深度受信済み」のラッチで、`EnvironmentDepthOcclusionProvider` だけが書く |
 | `PaletteSpecTests` | **5** | 9 色の hex が parse 可能 / 重複なし / 日本語名あり |
+| `OcclusionShaderKeywordTests` | **4** | SDK の `SOFT_OCCLUSION` / `HARD_OCCLUSION` キーワード名と `OcclusionShadersMode` enum を**直接**検証（写し間違い防止） |
 | `ConfirmDecisionCentralizationTests` | **2** | **ソース走査**: `Runtime/` で状態機械の確認メソッドを直接呼ぶのは `ConfirmDecisionApplier` だけ |
 
-**合計: 32+36+24+19+17+17+16+16+14+13+13+12+12+11+11+11+10+10+9+8+8+7+6+5+2 = 339 件 / 25 クラス。**
+**合計: 36+32+32+24+21+19+18+18+18+17+16+16+14+13+13+12+12+12+11+11+10+10+10+10+9+9+8+8+8+7+6+6+5+4+2 = 477 件 / 35 クラス。**
 
-**Fakes（テストではない）:** `FakeOcclusionProvider` / `FakeBlockRaySource` / `FakeSelector` / `FakeWorldClock`（`WorldRepositoryTests.cs` 内）。
+> **件数の数え方（重要）:** `[TestCase]` を 15 個使っているため、`grep -c "\[Test\]"` は **462** になる。
+> 実際の実行件数は **477**。**`grep` の数字を docs に書かないこと。** `unity command test list --mode editor` で確認する。
+
+**Fakes（テストではない）:** `FakeOcclusionProvider` / `FakeBlockRaySource` / `FakeSelector`（`Fakes/` 配下 3 本）+ `FakeWorldClock`（`WorldRepositoryTests.cs` 内）。
 
 > **`ConfirmDecisionCentralizationTests` の性質（重要）:** `Runtime/` 配下の `.cs` を**テキストとして読み**、
 > `.ApproveResetOrigin(` などの直接呼び出しが `ConfirmDecisionApplier` 以外に無いことを検証する。
@@ -434,18 +492,19 @@ T0 ─┬─> T1 ─┬─> T2 ─┬─> T3 ─┬─> T4 ─┬─> T6 ──>
 > **`ConfirmResponseMatrixTests.EnumCounts_MatchTheExpectedTable` は enum 件数をハードコードで固定している。**
 > enum を足す正当な変更のときは**このテストも直す必要がある**（`csc.rsp` の CS8509 と二段構え）。
 
-### 3.3 PlayMode テスト一覧（実測: **21 件 / 4 クラス**）
+### 3.3 PlayMode テスト一覧（実測: **27 件 / 5 クラス**）
 
 `MROCKS.Tests.PlayMode` に置く。`SampleScene` をロードして数フレーム回す。
 
 | クラス | 件数 | テスト |
 |---|---|---|
-| `SceneSmokeTests` | **12** | `Scene_Loads_WithoutExceptions` / `RigRef_OvrCameraRig_IsNotNull` / `QuestRigAutoWiring_RepairsNullRigRef` / `AppState_StartsAt_StartupMenu` / `StartupPanel_IsInFrontOfCamera` / `OcclusionProvider_Enable_DoesNotThrow` / `ConfirmDialog_IsHidden_AtStartup` / `PlatformImplementations_AreResolved` / `EnvironmentDepthManager_RemoveHands_IsFalse` / `Scene_DoesNotUse_AROcclusionManager` / `Palette_HasPlacementModeToggle_DefaultingToPlace` / `PaletteMode_IsApplied_ToPlacementController` |
+| `SceneSmokeTests` | **13** | `Scene_Loads_WithoutExceptions` / `RigRef_OvrCameraRig_IsNotNull` / `QuestRigAutoWiring_RepairsNullRigRef` / `AppState_StartsAt_StartupMenu` / `StartupPanel_IsInFrontOfCamera` / `OcclusionProvider_Enable_DoesNotThrow` / `ConfirmDialog_IsHidden_AtStartup` / `PlatformImplementations_AreResolved` / `EnvironmentDepthManager_RemoveHands_IsFalse` / `Scene_DoesNotUse_AROcclusionManager` / `Palette_HasPlacementModeToggle_DefaultingToPlace` / `PaletteMode_IsApplied_ToPlacementController` / **`GridRoot_Mesh_IsFloorOnlyAndTwentyMetersWide`** |
+| `BlockRenderPlayModeTests` | **5** | **`PlacedBlock_HasMaterialWithNewShaderAndColor`**（自前シェーダ + 色）/ **`ZeroAlphaBlock_HasOutlineMaterial`**（0% は輪郭）/ **`EnvironmentDepthManager_OcclusionShadersMode_IsSoft`** / **`OcclusionEnabled_IsZero_WhenDepthUnavailable`** / **`OcclusionProvider_KeepsOcclusionDisabled_WithoutDepth`** |
 | `PlacementPlayModeTests` | **4** | `Placement_AddsOneBlock` / `Placement_ConsumesTriggerOnce` / `Placement_OverUi_DoesNotPlace` / `InputDisabled_SuppressesTrigger` |
 | `OriginResetFlowTests` | **3** | `ResetOrigin_ViaDialog_Approve_MovesBlocksOnce` / `ResetOrigin_ViaDialog_Cancel_DoesNotMoveBlocks` / `LeavingWorldEditing_ClearsSession_AndUnsubscribes` |
 | `DiscardAutosaveFlowTests` | **2** | `DiscardViaDialog_DeletesAutosave` / `Discard_DoesNotDeleteOtherWorldsAutosave` |
 
-**合計: 12+4+3+2 = 21 件 / 4 クラス。**
+**合計: 13+5+4+3+2 = 27 件 / 5 クラス。**
 
 **レイの直接注入（テスト容易性の設計要件）:** `IsdkBlockRaySource` は `RayInteractor` を参照するが、テストでは
 `RayInteractor` を無効化して `IBlockRaySource` のフェイクに差し替えられる必要がある。
@@ -454,6 +513,7 @@ T0 ─┬─> T1 ─┬─> T2 ─┬─> T3 ─┬─> T4 ─┬─> T6 ──>
 
 > **この設計の代償:** `RayInteractor` → `ISelector` → `IsdkBlockRaySource` の**実配線は PlayMode で通っていない**
 > （`03` IU3）。`IsdkBlockRaySourceTests` はフェイクの `ISelector` を注入して購読とトリガー消費だけを固定する。
+> **実機での手動確認は完了している。**
 
 ### 3.4 テストで**やらない**こと（意図的）
 
@@ -676,6 +736,17 @@ unity command build status
 | **P22** | `TMP_Settings` が無い状態で `TextMeshProUGUI` を置く | TMP Importer ダイアログで Editor が止まる。レガシー `Text` を使う（`03` §3.2.2） |
 | **P23** | `GridRoot` を `SetActive(false)` で非表示にする | `OriginMarker` が子なので原点十字まで消える。`Renderer.enabled` を切り替える |
 | **P24** | `WorldSession.TryAddBlock` にプレビュー用インスタンスをそのまま渡す | 参照共有で配置済みブロックが後から書き換わる。`Clone()` しているので呼び出し側は気にしなくてよいが、**`World.Blocks` を直接触らない**こと |
+| **P25** | **`Resources/` の外にシェーダを置く / `m_AlwaysIncludedShaders` から外す** | プレイヤービルドから除外され、`Shader.Find` が実機で `null` を返す。`new Material(null)` の例外が `WorldRenderer.Render` を中断して**ブロックが 1 個も描かれない**（`findings.md` §22）。**エディタでは再現しない** |
+| **P26** | `BlockMaterials.Create` で `new Material(shader)` を `shader == null` チェック前に呼ぶ | `ArgumentNullException`。**必ず `null` を返す**（呼び出し側は描画をスキップする） |
+| **P27** | `GridLineRenderer.Rebuild` を `try/catch` で囲まずに `WorldRenderer.Render` から呼ぶ | グリッドの失敗がブロック描画を巻き添えにする。`ApplyFrameDecorations` で隔離する |
+| **P28** | `MaterialPropertyBlock` でブロックの色を設定する | SRP Batcher 有効時（`useScriptableRenderPipelineBatching == true`）は `UnityPerMaterial` の上書きが**無効**。全ブロックが白になる。`BlockMaterialCache` を使う |
+| **P29** | **`USE_SCENE` 権限を要求しない** | 実機で `granted=false` のままだと `EnvironmentDepthManager.OnEnable` が `SetDepthEnabled` を呼ばず、**深度が永遠に届かない**（`findings.md` §26）。`ScenePermissionGate` 経由で `OVRPermissionsRequester.Request` する |
+| **P30** | 深度待ちをタイムアウトで `Mode = Off` にする | 深度は後から届く（権限許可後など）。`Mode` は**要求値を保持し続ける**。`DepthWaitScheduler` は警告を 1 回出すだけ |
+| **P31** | `HandVisual.ForceOffVisibility` だけに頼る | 面倒を見るのは 1 つの `SkinnedMeshRenderer` だけで、どちらかは `#if ISDK_OPENXR_HAND` で切り替わる。**両方を明示的に `enabled = false`** する |
+| **P32** | 削除モードのポインタ（球）に `MROCKS/PreviewGlow`（`Cull Front`）を使う | 手前半球が捨てられ、対象ブロックの内側に隠れて見えなくなる。ポインタは `MROCKS/Unlit`（`Cull Off`） |
+| **P33** | `ToolPanelView.SetOcclusionMode` で `Toggle.isOn = value` を代入する | `onValueChanged` が発火して `OcclusionModeChanged` → `AppRoot.SetOcclusionMode` が再入する。**`SetIsOnWithoutNotify` を使う** |
+| **P34** | `GridSpec.CellSizeMeters` と `DisplayLineStepMeters` を混同する | 前者は配置の刻み（0.5m）、後者は目安の線の間隔（0.25m）。混同すると 0.25m のブロックを作ってしまう |
+| **P35** | `grep -c "\[Test\]"` の数字をテスト件数として書く | `[TestCase]` を 15 個使っているので **462** になる。実件数は **477**。`unity command test list --mode editor` で確認する |
 
 ---
 
@@ -683,21 +754,25 @@ unity command build status
 
 | 条件 | 検証 | 状態 |
 |---|---|---|
-| `unity command test run --mode editor` が exit 0 | 339 件 | **達成** |
-| `unity command test run --mode playmode --async-tests` + `test status` が exit 0 | 21 件 | **達成** |
+| `unity command test run --mode editor` が exit 0 | **477 件** | **達成** |
+| `unity command test run --mode playmode --async-tests` + `test status` が exit 0 | **27 件** | **達成** |
 | Play Mode で `console get --level error` が空 | M1 | **既知の Depth 警告 2 件のみ**（設計上の正常系。`03` §4.4） |
 | `unity command build run --profile-name "Meta Quest" --confirm` が `Succeeded` | M10 | **達成** |
-| `docs/` の 5 ファイルが実装と矛盾しない | レビュー | **本作業（Phase 8）で更新** |
-| `docs/00-index.md` §5 の課題が「解消」または「意図的な未対応」として更新済み | レビュー | **達成**（Q1 / Q2 / Q9 を解決済みに） |
+| `docs/` の 6 ファイルが実装と矛盾しない | レビュー | **達成**（Phase 8 + Phase 10〜15 の反映） |
+| `docs/00-index.md` §5 の課題が「解消」または「意図的な未対応」として更新済み | レビュー | **達成**（Q1 / Q2 / Q6 / Q7 / Q9 / N9 / H2 / H4 / H8 を解決済みに） |
 | `code-reviewer` の Blocking 指摘が 0 | T12 | **達成**（Approve with fixes） |
-| `master` へマージしていない | `git log` | **達成** |
+| **実機（Meta Quest 3）で動作する** | 手動 | **達成**（`USE_SCENE` 許可後に SOFT 遮蔽が動作。ブロック描画 / グリッド / 削除ハイライト / CG の手の非表示を確認） |
+| `master` へマージしていない | `git log` | **達成**（`ai-master` にマージ済み） |
 
 ### 6.1 未達（意図的に残す）
 
 | 項目 | 理由 | 追跡先 |
 |---|---|---|
-| 遮蔽の見た目の検証 | macOS の Simulator は depth 非供給 | `01` §10 H4 |
-| 日本語フォントの実機描画 | OS フォント依存 | `01` §10 H1 |
-| 半透明ブロックの描画順 | 実機の深度テクスチャが要る | `01` §10 H3 |
+| **`MROCKS.Editor` の C#（0 ファイル）** | asmdef のみ。設計時の「検証メニュー・シーン診断」は未実装。シーン整合性は EditMode / PlayMode のテストが担う | `01` §2.4 |
+| 日本語フォントの**他言語端末**での描画 | OS フォント依存（実機の日本語表示は確認済み） | `01` §10 H1 |
+| 半透明ブロックの**詳細な**描画順 | 実機で SOFT 遮蔽つきの描画は確認済み。α < 1 の前後関係の網羅は未検証 | `01` §10 H3 |
+| `Canvas.worldCamera` の `LateUpdate` 補正の実機安定性 | 目視で問題は出ていないが、フレーム順の競合は未検証 | `01` §10 H5 |
+| フォーカス往復時に配置が復活しないこと | `PlacementGate` で論理的に防いでいるが、実機のイベント順は未検証 | `01` §10 H6 |
 | `OpenXR Package Settings.asset` の `m_enabled` を読むテスト | 未実装 | `01` §5.4 |
-| `RayInteractor` → `ISelector` の実配線を PlayMode で通す | フェイク注入で代替中 | `03` IU3 |
+| `RayInteractor` → `ISelector` の実配線を PlayMode で通す | フェイク注入で代替中（**実機の手動確認は完了**） | `03` IU3 |
+| `com.oculus.vrshell` の「MR ホームワールドでない」判定 | アプリ側の遮蔽は動く。シェル側深度レイヤの扱いは未調査 | `findings.md` §26 / `00-index.md` N15 |

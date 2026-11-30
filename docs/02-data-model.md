@@ -1,6 +1,7 @@
 # 02 — データモデル / 保存形式 / グリッド座標系
 
-> **本書の状態:** Phase 8（設計書同期）で実装に合わせて更新済み。設計時の想定と実装が違う箇所は
+> **本書の状態:** Phase 8（設計書同期）で実装に合わせて更新済み。**Phase 10〜15（2026-11-30）の変更を反映済み。**
+> 設計時の想定と実装が違う箇所は
 > **「設計時の想定 → 実装 → 理由」** を `> **逸脱:**` として明記する。実装の実体は `MROCKS/Assets/Mrocks/Runtime/Core/`。
 
 ---
@@ -49,24 +50,60 @@ namespace Mrocks.Core.Spec
 
     public static class GridSpec
     {
+        /// <summary>ブロックを置ける最小単位（= スナップ・保存の刻み）。0.5m。</summary>
         public const float CellSizeMeters = BlockSpec.CellSizeMeters;
 
-        /// グリッド表示の範囲（原点セル基準）。X/Z は ±10 セル、Y は 0..6 セル。
-        public const int DisplayHalfCellsX = 10;   // ±5.0m
-        public const int DisplayHalfCellsZ = 10;   // ±5.0m
+        /// <summary>
+        /// グリッド<b>線</b>の間隔（m）。0.25m。CellSizeMeters の半分。
+        /// <b>配置単位ではない。</b>
+        /// </summary>
+        public const float DisplayLineStepMeters = 0.25f;
+
+        /// <summary>
+        /// グリッド線の表示範囲（原点基準）。X/Z は ±10.0m = ±40 ステップ（0.25m 刻み）。
+        /// </summary>
+        /// <remarks>
+        /// <b>旧仕様は ±5.0m（20 ステップ）。</b>実機ログでユーザーが原点から 65m 離れた地点を指して配置しており、
+        /// ±5m では「狭い」と感じたため ±10.0m へ広げた（findings.md §23）。
+        /// <b>範囲はここ 1 か所だけで定義する</b>（本数は GridLineSpec が算出する）。
+        /// </remarks>
+        public const int DisplayHalfStepsX = 40;   // ±10.0m
+        public const int DisplayHalfStepsZ = 40;   // ±10.0m
+
+        /// <summary>
+        /// 高さ方向の表示範囲（0..6 セル = 0..3.0m）。
+        /// <b>縦面廃止により現在未使用。</b>この値を使う描画は無い（将来の参照用に残す）。
+        /// </summary>
         public const int DisplayCellsY = 6;        // 0..3.0m（線は 7 本）
 
-        /// 永続化フォーマットのセルサイズ。仕様変更の検出に使う。
+        /// <summary>板ポリゴンで描くときの<b>補助線</b>の幅（m）。2.5mm。</summary>
+        public const float DisplayLineWidthMeters = 0.0025f;
+
+        /// <summary>板ポリゴンで描くときの<b>主線</b>（0.5m の倍数）の幅（m）。6mm。</summary>
+        public const float DisplayMajorLineWidthMeters = 0.006f;
+
+        /// <summary>板ポリゴンを床から浮かせる高さ（m）。1mm（Z ファイティング回避）。</summary>
+        public const float DisplayLineLiftMeters = 0.001f;
+
+        /// <summary>永続化フォーマットのセルサイズ。仕様変更の検出に使う。</summary>
         public const int CellSizeMillimeters = 500;
 
+        /// <summary>
         /// セル境界ちょうどの値を救う許容値（セル単位）。GridSnapper と GridRebase が共有する。
         /// ★設計から追加。§2.2.1
+        /// </summary>
         public const float SnapEpsilonCells = 1e-4f;   // 1e-4 セル = 0.05mm
     }
 }
 ```
 
 `MaxBlocksPerWorld` も `BlockSpec` に集約する（実装）。`GridSpec.SnapEpsilonCells` の導入理由は §2.2.1。
+
+**`CellSizeMeters` と `DisplayLineStepMeters` を混同しないこと。** 前者は「ブロックの置き場所」の刻み（0.5m）、
+後者は「目安の線」の間隔（0.25m）。混同すると 0.25m のブロックを作ってしまう（`GridSpec` の XML doc に明記）。
+
+**`DisplayHalfSteps*` という名前にした理由（旧仕様の識別子）:** 旧名 `DisplayHalfCells` は「セル（0.5m）基準の個数」と紛らわしかった。
+ステップは `DisplayLineStepMeters`（0.25m）の個数。**旧名の識別子は残していない。**
 
 ### 1.2 値型
 
@@ -269,6 +306,29 @@ namespace Mrocks.Core.Grid
 - 要件が「ユーザーが立つ床の位置を (0,0,0)」と定義しているため、y=0 に「面」が来るのが自然。
 - 中心基準にすると、`Cell.Y` が奇数のとき底面が 0.25m 浮く、といった半端が出る。
 - 最小コーナー基準だと、セル座標がそのまま「どのセルを占めるか」の集合になり、重複判定が整数比較で済む。
+
+### 2.1.1 表示グリッド（目安の線）の仕様（2026-11-30 時点）
+
+**配置の刻み（0.5m）と、目安の線の刻み（0.25m）は別物。** 線は「置ける場所」ではなく「距離の目安」。
+
+| 項目 | 値 | 出所 |
+|---|---|---|
+| 線の刻み | **0.25m** | `GridSpec.DisplayLineStepMeters` |
+| 範囲 | **X/Z ±10.0m** | `GridSpec.DisplayHalfStepsX/Z = 40` |
+| 総本数 | **162 本**（主線 82 + 補助線 80。**床のみ**） | `GridLineSpec.TotalLineCount` / `MajorLineCount` |
+| 縦面 | **廃止**（`BuildPlaneZ` / `BuildPlaneX` は存在しない） | `GridLineSpec` |
+| 主線 | 0.5m の倍数。**α 0.55 / 幅 6mm** | `GridLineRenderer._majorAlpha` / `GridSpec.DisplayMajorLineWidthMeters` |
+| 補助線 | 0.25m で 0.5m の倍数でない位置。**α 0.12 / 幅 2.5mm** | `_minorAlpha` / `GridSpec.DisplayLineWidthMeters` |
+| 床からの浮かせ | **1mm** | `GridSpec.DisplayLineLiftMeters` |
+| 描画方式 | **板ポリゴンが既定**（`MeshTopology.Lines` ではない） | `GridMeshBuilder.CreateRibbon`（`GridLineRenderer._useLineTopology = false`） |
+| マテリアル | `MROCKS/Unlit`、主線・補助線で**別マテリアル（2 ドローコール）** | `GridLineRenderer.UsesSeparateMaterials` |
+| ON/OFF | `Renderer.enabled`（`SetActive` ではない） | `GridLineRenderer.SetVisible` |
+
+- 本数は `GridSpec` の定数から算出する。**81 / 162 をリテラルで書かない。**
+- 線分はフレームローカル座標。原点・yaw は Transform で表現するので、原点再設定でもメッシュを作り直さない。
+- `GridSpec.DisplayCellsY = 6` は**縦面廃止により現在未使用**（高さ方向の目安を戻すときの参照値）。
+- **`wants.md` の「xyz それぞれで表示」との関係:** 縦面を廃止すると Y 軸方向の線は 0 本になる。
+  実機で「縦面が視界を壁のように塞ぐ」指摘を受け、2026-11-29 のユーザー決定で床のみにした（`00-index.md` C9）。
 
 ### 2.2 ワールド → セル（スナップ）
 
