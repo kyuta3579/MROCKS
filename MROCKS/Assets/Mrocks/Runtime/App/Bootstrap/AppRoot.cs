@@ -138,7 +138,18 @@ namespace Mrocks.App.Bootstrap
         public IAppLifecycleSource Lifecycle => _lifecycle;
 
         /// <summary>遮蔽の <see cref="IOcclusionProvider.TryEnable"/> の結果（未要求なら null）。</summary>
+        /// <remarks>
+        /// <b>「要求値」と「実際に効いているか」は別。</b>Simulator は深度を供給しないので、
+        /// <see cref="OcclusionMode"/> が <see cref="OcclusionMode.Hard"/> でもここは <c>false</c> になる。
+        /// </remarks>
         public bool? OcclusionEnableResult { get; private set; }
+
+        /// <summary>現在の遮蔽モードの要求値（UI の 2 択と対になる）。</summary>
+        /// <remarks>
+        /// <b>要求値であり、実際に遮蔽が効いている保証ではない。</b>成否は
+        /// <see cref="OcclusionEnableResult"/> を見る（設計 03 §4.4）。
+        /// </remarks>
+        public OcclusionMode OcclusionMode => _occlusionMode;
 
         // ------------------------------------------------------------------
         // Unity ライフサイクル
@@ -195,6 +206,7 @@ namespace Mrocks.App.Bootstrap
         private void OnDestroy()
         {
             UnsubscribeStateMachine();
+            UnsubscribePanels();
         }
 
         // ------------------------------------------------------------------
@@ -273,6 +285,59 @@ namespace Mrocks.App.Bootstrap
         {
             if (_worldRenderer != null) _worldRenderer.SetGridVisible(visible);
             if (_toolPanel != null) _toolPanel.SetGridVisible(visible);
+        }
+
+        /// <summary>
+        /// 遮蔽モードを切り替える（<c>ToolPanel</c> の SOFT / HARD トグル）。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>失敗しても例外を投げない。</b><see cref="IOcclusionProvider.TryEnable"/> は非対応環境で
+        /// <c>false</c> を返すだけ（設計 01 §5.2 の契約 I7）。Simulator では深度が無いので常に
+        /// <c>false</c> になるが、それは正常系であり、アプリは遮蔽なしで動き続ける。
+        /// </para>
+        /// <para>
+        /// <b>要求値は成否に関わらず更新する。</b>「Hard を選んだのにトグルが Soft に戻る」と
+        /// ユーザーの操作が無かったことになり、実機で深度が届いた瞬間にどちらで動くのかも
+        /// 分からなくなる。要求は保持し、効いていないことはトーストで伝える。
+        /// </para>
+        /// <para>
+        /// <b><see cref="OcclusionMode.Off"/> は <see cref="IOcclusionProvider.Disable"/> 経由。</b>
+        /// <c>TryEnable(Off)</c> でも Quest 実装は <c>Disable()</c> を呼ぶが、provider が null の
+        /// ときに切れないと困るので、こちらで分岐して明示的に切る。UI に Off は無い（コードからのみ）。
+        /// </para>
+        /// </remarks>
+        public void SetOcclusionMode(OcclusionMode mode)
+        {
+            _occlusionMode = mode;
+
+            bool applied;
+            if (mode == OcclusionMode.Off)
+            {
+                _occlusionProvider?.Disable();
+                applied = true;
+            }
+            else if (_occlusionProvider != null)
+            {
+                applied = _occlusionProvider.TryEnable(mode);
+            }
+            else
+            {
+                // provider が無い = 遮蔽の手段が無い。要求値だけ保持して「使えない」と伝える。
+                applied = false;
+            }
+
+            OcclusionEnableResult = applied;
+
+            // トーストの前にトグルを合わせる（見た目と文言が食い違う瞬間を作らない）。
+            // SetIsOnWithoutNotify なので OcclusionModeChanged は再発火しない。
+            if (_toolPanel != null) _toolPanel.SetOcclusionMode(mode);
+
+            ShowToast(OcclusionModeLabel.Describe(mode, applied));
+
+            Log(applied
+                ? $"遮蔽モードを切り替えました（mode={mode}）"
+                : $"遮蔽モードを要求しましたが、この環境では使えません（mode={mode}）。遮蔽なしで動作します。");
         }
 
         /// <summary>未保存か。セッションが無ければ <c>false</c>。</summary>
@@ -494,6 +559,9 @@ namespace Mrocks.App.Bootstrap
             // グリッドは既定で出す（設計 01 §3.4 の「グリッド表示」トグルの初期値）。
             SetGridVisible(true);
             ApplyPaletteToPlacement();
+
+            // 遮蔽モードのトグルをシリアライズ値に合わせる（表示だけ。イベントは出ない）。
+            if (_toolPanel != null) _toolPanel.SetOcclusionMode(_occlusionMode);
 
             if (_uiFollow != null && _uiFollow.Eye != null)
             {
@@ -818,6 +886,7 @@ namespace Mrocks.App.Bootstrap
             if (_toolPanel != null)
             {
                 _toolPanel.GridVisibilityChanged += SetGridVisible;
+                _toolPanel.OcclusionModeChanged += SetOcclusionMode;
                 _toolPanel.OriginResetRequested += RequestResetOrigin;
                 _toolPanel.SaveRequested += RequestSave;
                 _toolPanel.LeaveRequested += RequestLeaveWorld;
@@ -840,6 +909,49 @@ namespace Mrocks.App.Bootstrap
             if (_palettePanel != null && _placement != null)
             {
                 ApplyPaletteToPlacement();
+            }
+        }
+
+        /// <summary>
+        /// パネルのイベント購読を解除する。<b><see cref="InitializePanels"/> と対で保守する。</b>
+        /// </summary>
+        /// <remarks>
+        /// <b>解除漏れはパネルの寿命と購読の寿命を食い違わせる。</b>本番ではパネルも
+        /// <c>AppRoot</c> もシーンと共に死ぬので目立たないが、テストがシーンを再構築するとき
+        /// （ドメインリロード無効時など）に、破棄済みの <c>AppRoot</c> へイベントが飛ぶ。
+        /// </remarks>
+        private void UnsubscribePanels()
+        {
+            if (_startupPanel != null)
+            {
+                _startupPanel.NewWorldRequested -= OnNewWorldPressed;
+                _startupPanel.LoadWorldRequested -= OnLoadWorldPressed;
+                _startupPanel.QuitRequested -= RequestQuit;
+            }
+
+            if (_palettePanel != null)
+            {
+                _palettePanel.ColorChanged -= OnPaletteColorChanged;
+                _palettePanel.BlockSizeChanged -= OnPaletteSizeChanged;
+                _palettePanel.AlphaChanged -= OnPaletteAlphaChanged;
+                _palettePanel.PlacementModeChanged -= OnPalettePlacementModeChanged;
+            }
+
+            if (_toolPanel != null)
+            {
+                _toolPanel.GridVisibilityChanged -= SetGridVisible;
+                _toolPanel.OcclusionModeChanged -= SetOcclusionMode;
+                _toolPanel.OriginResetRequested -= RequestResetOrigin;
+                _toolPanel.SaveRequested -= RequestSave;
+                _toolPanel.LeaveRequested -= RequestLeaveWorld;
+                _toolPanel.QuitRequested -= RequestQuit;
+            }
+
+            if (_confirmDialog != null)
+            {
+                _confirmDialog.PrimaryRequested -= OnConfirmPrimary;
+                _confirmDialog.SecondaryRequested -= OnConfirmSecondary;
+                _confirmDialog.CancelRequested -= OnConfirmCancel;
             }
         }
 

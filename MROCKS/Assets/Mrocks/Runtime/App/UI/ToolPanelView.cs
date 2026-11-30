@@ -1,17 +1,21 @@
 namespace Mrocks.App.UI
 {
     using System;
+    using System.Collections.Generic;
+    using Mrocks.Platform;
     using UnityEngine;
     using UnityEngine.UI;
 
     /// <summary>
-    /// 編集モードのツールパネル（グリッド表示 / 原点再設定 / 保存 / 離脱 / 終了）。設計 03 §3.4。
+    /// 編集モードのツールパネル（グリッド表示 / 遮蔽モード / 原点再設定 / 保存 / 離脱 / 終了）。設計 03 §3.4。
     /// </summary>
     /// <remarks>
-    /// <para>構成（設計 03 §3.4）:</para>
+    /// <para>構成（設計 03 §3.4 + 遮蔽モードのメニュー切り替え）:</para>
     /// <code>
     /// 480x520 px
     /// ├── "グリッド表示"      [Toggle] → グリッド線の ON/OFF
+    /// ├── "遮蔽: ソフト"      [Toggle] ┐ 2 択（ToggleGroup ではない。押下で明示的に切り替える）
+    /// ├── "遮蔽: ハード"      [Toggle] ┘ → OcclusionModeChanged
     /// ├── "原点を再設定"      [Button] → 確認ダイアログ経由（破壊的）
     /// ├── "保存"              [Button]
     /// ├── "編集モードを終了"  [Button]
@@ -42,6 +46,13 @@ namespace Mrocks.App.UI
         /// <summary>グリッド表示のトグルが変わった。</summary>
         public event Action<bool> GridVisibilityChanged;
 
+        /// <summary>遮蔽モード（SOFT / HARD）が変わった。</summary>
+        /// <remarks>
+        /// <b>View は判断しない。</b>実際の切り替えは <c>AppRoot.SetOcclusionMode</c> が
+        /// <see cref="IOcclusionProvider.TryEnable"/> を呼んで行い、成否をトーストで伝える。
+        /// </remarks>
+        public event Action<OcclusionMode> OcclusionModeChanged;
+
         /// <summary>「原点を再設定」が押された。</summary>
         public event Action OriginResetRequested;
 
@@ -57,8 +68,56 @@ namespace Mrocks.App.UI
         private Toggle _gridToggle;
         private Text _dirtyBadge;
 
+        /// <summary>
+        /// 遮蔽モードのトグル。<b>順序は [0]=Soft / [1]=Hard</b>（UI はこの 2 択のみ。Off はコードからのみ）。
+        /// </summary>
+        private readonly List<Toggle> _occlusionToggles = new List<Toggle>(2);
+
+        private OcclusionMode _occlusionMode = OcclusionMode.Soft;
+
         /// <summary>グリッド表示のトグル（テスト用）。</summary>
-        public Toggle GridToggle => _gridToggle;
+        /// <remarks>非アクティブで置かれたパネルは <c>Awake</c> が走らないので、ここで構築を促す。</remarks>
+        public Toggle GridToggle
+        {
+            get
+            {
+                EnsureBuilt();
+                return _gridToggle;
+            }
+        }
+
+        /// <summary>遮蔽モードのトグル数（テスト用）。常に 2（SOFT / HARD）。</summary>
+        public int OcclusionToggleCount
+        {
+            get
+            {
+                EnsureBuilt();
+                return _occlusionToggles.Count;
+            }
+        }
+
+        /// <summary>
+        /// 遮蔽モードのトグル（テスト用）。<paramref name="index"/> は 0=Soft / 1=Hard。
+        /// </summary>
+        public Toggle GetOcclusionToggle(int index)
+        {
+            EnsureBuilt();
+            return index >= 0 && index < _occlusionToggles.Count ? _occlusionToggles[index] : null;
+        }
+
+        /// <summary>選択中の遮蔽モード（UI の見た目）。</summary>
+        /// <remarks>
+        /// <b>これは要求値ではなく「トグルの状態」。</b>実際に遮蔽が効いているかは
+        /// <c>AppRoot.OcclusionEnableResult</c> を見る（Simulator では表示が Hard でも効かない）。
+        /// </remarks>
+        public OcclusionMode SelectedOcclusionMode
+        {
+            get
+            {
+                EnsureBuilt();
+                return _occlusionMode;
+            }
+        }
 
         /// <summary>
         /// 未保存バッジの表示を切り替える（設計 03 §5.2 の <c>DirtyChanged</c>）。
@@ -77,6 +136,33 @@ namespace Mrocks.App.UI
         {
             EnsureBuilt();
             if (_gridToggle != null) _gridToggle.SetIsOnWithoutNotify(visible);
+        }
+
+        /// <summary>
+        /// 遮蔽モードの表示を UI 発火なしで設定する（<c>AppRoot</c> からの同期用）。
+        /// </summary>
+        /// <remarks>
+        /// <b><see cref="Toggle.SetIsOnWithoutNotify"/> を使う理由:</b>これを
+        /// <c>isOn = ...</c> で書くと <c>onValueChanged</c> が走り、
+        /// <see cref="OcclusionModeChanged"/> → <c>AppRoot.SetOcclusionMode</c> →
+        /// 再びこのメソッド、の無限ループになる（<see cref="SetGridVisible"/> と同じ流儀）。
+        /// </remarks>
+        public void SetOcclusionMode(OcclusionMode mode)
+        {
+            EnsureBuilt();
+
+            // UI は SOFT / HARD の 2 択。Off は表現できないので、表示上は現在値を保つ
+            // （Off はコードからのみ。トグルに嘘のチェックを付けない）。
+            if (mode == OcclusionMode.Off) return;
+
+            _occlusionMode = mode;
+
+            for (int i = 0; i < _occlusionToggles.Count; i++)
+            {
+                // Toggle.graphic（チェックマーク）が選択状態を表す。<see cref="Toggle.SetIsOnWithoutNotify"/>
+                // もチェックマークの更新は行う（通知だけを止める）。
+                _occlusionToggles[i].SetIsOnWithoutNotify((OcclusionMode)(i + 1) == mode);
+            }
         }
 
         // ------------------------------------------------------------------
@@ -117,6 +203,15 @@ namespace Mrocks.App.UI
 
             top += buttonHeight + gap;
 
+            // 遮蔽モード（SOFT / HARD）の 2 択。グリッド表示の直下に置く。
+            // 以降のボタンはこのぶん下へずれるが、パネル高 520px に収まる（終了ボタン下 396px）。
+            const float occlusionHeight = 40f;
+            RectTransform occlusionRow = UiFactory.CreateRect(Body, "OcclusionRow");
+            PlaceTop(occlusionRow, top, occlusionHeight, 24f, 24f);
+            BuildOcclusionToggles(occlusionRow);
+
+            top += occlusionHeight + gap;
+
             Button reset = UiFactory.CreateButton(Body, "ResetOriginButton", "原点を再設定", 20);
             PlaceTop(reset.GetComponent<RectTransform>(), top, buttonHeight, 24f, 24f);
             reset.onClick.AddListener(() => OriginResetRequested?.Invoke());
@@ -138,6 +233,64 @@ namespace Mrocks.App.UI
             Button quit = UiFactory.CreateButton(Body, "QuitButton", "終了", 20, UiFactory.ButtonColor);
             PlaceTop(quit.GetComponent<RectTransform>(), top, buttonHeight, 24f, 24f);
             quit.onClick.AddListener(() => QuitRequested?.Invoke());
+
+            // 既定は SOFT（シーン / AppRoot と同じ）。表示だけ合わせる（イベントは出さない）。
+            SetOcclusionMode(_occlusionMode);
+        }
+
+        /// <summary>
+        /// 遮蔽モードの 2 択トグルを <paramref name="row"/> に横並びで作る。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b><see cref="ToggleGroup"/> を使わない理由:</b>グループは「他を自動で OFF にする」ため、
+        /// 押下時に <c>onValueChanged(false)</c> が<b>もう一方</b>にも飛ぶ。その経路を
+        /// <see cref="OcclusionModeChanged"/> に繋ぐと、押していない方の通知が混ざって
+        /// どちらが最新か分からなくなる。<c>isOn = false</c> の通知は無視し、
+        /// 選択の反映は <see cref="SetOcclusionMode"/> に一本化する。
+        /// </para>
+        /// <para>
+        /// <b>「押した方を選択済みにする」は Checkmark で表す</b>（<see cref="UiFactory.CreateToggle"/> が
+        /// チェック画像を持つ）ので、背景色は既定のままにする。
+        /// </para>
+        /// </remarks>
+        private void BuildOcclusionToggles(RectTransform row)
+        {
+            const float gap = 10f;
+            float width = (PanelWidth - 48f - gap) * 0.5f;
+
+            // インデックス 0 = <see cref="OcclusionMode.Soft"/> / 1 = <see cref="OcclusionMode.Hard"/>。
+            OcclusionMode[] modes = { OcclusionMode.Soft, OcclusionMode.Hard };
+            string[] labels =
+            {
+                OcclusionModeLabel.SoftText,   // "遮蔽: ソフト"
+                OcclusionModeLabel.HardText    // "遮蔽: ハード"
+            };
+
+            for (int i = 0; i < modes.Length; i++)
+            {
+                Toggle toggle = UiFactory.CreateToggle(row, "Occlusion_" + modes[i], labels[i], 18);
+
+                RectTransform rect = toggle.GetComponent<RectTransform>();
+                rect.anchorMin = new Vector2(0f, 0f);
+                rect.anchorMax = new Vector2(0f, 1f);
+                rect.pivot = new Vector2(0f, 0.5f);
+                rect.anchoredPosition = new Vector2(i * (width + gap), 0f);
+                rect.sizeDelta = new Vector2(width, 0f);
+
+                OcclusionMode captured = modes[i];
+                toggle.onValueChanged.AddListener(isOn =>
+                {
+                    // グループではないので「OFF になった」通知は選択解除の意味を持たない。
+                    // 押された = isOn が true のときだけ外へ流す（2 択の片方が必ず選ばれたまま）。
+                    if (!isOn) return;
+
+                    _occlusionMode = captured;
+                    OcclusionModeChanged?.Invoke(captured);
+                });
+
+                _occlusionToggles.Add(toggle);
+            }
         }
     }
 }
