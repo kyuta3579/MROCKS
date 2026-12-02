@@ -70,3 +70,7 @@ tmpinst-dir.stamp
 # Unity Test Framework が PlayMode 実行時に生成する一時シーン
 /Assets/InitTestScene*.unity
 /Assets/InitTestScene*.unity.meta
+
+# 06 §5.3: リリース署名（秘匿情報。keystore はリポジトリに入れない）
+*.keystore
+*.jks

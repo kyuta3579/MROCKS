@@ -3,6 +3,7 @@ namespace Mrocks.Tests.EditMode
     using NUnit.Framework;
     using UnityEngine;
     using UnityEngine.UI;
+    using Mrocks.App.Localization;
     using Mrocks.App.UI;
     using Mrocks.Platform;
 
@@ -34,6 +35,9 @@ namespace Mrocks.Tests.EditMode
         [SetUp]
         public void SetUp()
         {
+            // 端末言語で結果が変わらないよう英語へ固定する（設計 05 §9.2）。
+            UiStrings.Language = UiLanguage.En;
+
             _root = new GameObject("ToolPanelTest");
             _panel = _root.AddComponent<ToolPanelView>();
         }
@@ -42,6 +46,7 @@ namespace Mrocks.Tests.EditMode
         public void TearDown()
         {
             if (_root != null) Object.DestroyImmediate(_root);
+            UiStrings.Language = UiLanguage.En;
         }
 
         // ------------------------------------------------------------------
@@ -52,8 +57,12 @@ namespace Mrocks.Tests.EditMode
         [Test]
         public void Describe_Applied_GivesModeName()
         {
-            Assert.AreEqual("遮蔽: ソフト", OcclusionModeLabel.Describe(OcclusionMode.Soft, applied: true));
-            Assert.AreEqual("遮蔽: ハード", OcclusionModeLabel.Describe(OcclusionMode.Hard, applied: true));
+            Assert.AreEqual(
+                UiStrings.Get(UiStringId.Occlusion_Soft),
+                OcclusionModeLabel.Describe(OcclusionMode.Soft, applied: true));
+            Assert.AreEqual(
+                UiStrings.Get(UiStringId.Occlusion_Hard),
+                OcclusionModeLabel.Describe(OcclusionMode.Hard, applied: true));
         }
 
         /// <summary>
@@ -65,16 +74,19 @@ namespace Mrocks.Tests.EditMode
         {
             string text = OcclusionModeLabel.Describe(OcclusionMode.Hard, applied: false);
 
-            StringAssert.Contains("この環境では遮蔽を使えません", text);
-            StringAssert.DoesNotContain("ハード", text, "効いていないのに『ハード』と名乗らない");
+            Assert.AreEqual(UiStrings.Get(UiStringId.Occlusion_Unavailable), text);
+            Assert.AreNotEqual(UiStrings.Get(UiStringId.Occlusion_Hard), text,
+                "効いていないのに『ハード』と名乗らない");
         }
 
         /// <summary><c>Off</c> は成否に関わらず「オフ」。切る操作は失敗しない。</summary>
         [Test]
         public void Describe_Off_AlwaysIsOff()
         {
-            Assert.AreEqual("遮蔽: オフ", OcclusionModeLabel.Describe(OcclusionMode.Off, applied: false));
-            Assert.AreEqual("遮蔽: オフ", OcclusionModeLabel.Describe(OcclusionMode.Off, applied: true));
+            string expected = UiStrings.Get(UiStringId.Occlusion_Off);
+
+            Assert.AreEqual(expected, OcclusionModeLabel.Describe(OcclusionMode.Off, applied: false));
+            Assert.AreEqual(expected, OcclusionModeLabel.Describe(OcclusionMode.Off, applied: true));
         }
 
         // ------------------------------------------------------------------
@@ -103,8 +115,8 @@ namespace Mrocks.Tests.EditMode
 
             Assert.IsNotNull(softLabel);
             Assert.IsNotNull(hardLabel);
-            StringAssert.Contains("ソフト", softLabel.text);
-            StringAssert.Contains("ハード", hardLabel.text);
+            Assert.AreEqual(UiStrings.Get(UiStringId.Occlusion_Soft), softLabel.text);
+            Assert.AreEqual(UiStrings.Get(UiStringId.Occlusion_Hard), hardLabel.text);
         }
 
         /// <summary>「ハード」を押すと <c>OcclusionModeChanged(Hard)</c> が 1 回流れる。</summary>

@@ -3,6 +3,7 @@ namespace Mrocks.Tests.EditMode
     using NUnit.Framework;
     using UnityEngine;
     using UnityEngine.TestTools;
+    using Mrocks.App.Localization;
     using Mrocks.App.UI;
     using Mrocks.Core.Session;
 
@@ -38,12 +39,21 @@ namespace Mrocks.Tests.EditMode
         [SetUp]
         public void SetUp()
         {
+            // 端末言語（macOS の日本語設定など）で結果が変わらないよう英語へ固定する（設計 05 §9.2）。
+            UiStrings.Language = UiLanguage.En;
+
             _machine = new AppStateMachine();
             _machine.NotifyInitialized(true);
             _machine.RequestNewWorld();
 
             _approvedCount = 0;
             _machine.OriginResetApproved += () => _approvedCount++;
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            UiStrings.Language = UiLanguage.En;
         }
 
         // ------------------------------------------------------------------
@@ -168,7 +178,10 @@ namespace Mrocks.Tests.EditMode
 
                 dialog.Show(ConfirmReason.ResetOrigin);
 
-                Assert.AreEqual("実行", dialog.PrimaryLabel, "ResetOrigin の主ボタンは「実行」");
+                Assert.AreEqual(
+                    UiStrings.Get(UiStringId.Dialog_ResetOrigin_Primary),
+                    dialog.PrimaryLabel,
+                    "ResetOrigin の主ボタンは「実行」");
                 Assert.AreEqual(ConfirmReason.ResetOrigin, dialog.Reason);
 
                 dialog.InvokePrimary();
@@ -191,9 +204,11 @@ namespace Mrocks.Tests.EditMode
                 var dialog = root.AddComponent<ConfirmDialogView>();
                 dialog.Show(ConfirmReason.RestoreAutosave);
 
-                Assert.AreEqual("復元する", dialog.PrimaryLabel);
+                Assert.AreEqual(UiStrings.Get(UiStringId.Dialog_RestoreAutosave_Primary), dialog.PrimaryLabel);
                 Assert.IsTrue(dialog.IsSecondaryVisible, "「復元しない」を出す");
-                StringAssert.Contains("復元しない", dialog.MessageText,
+                StringAssert.Contains(
+                    UiStrings.Get(UiStringId.Dialog_RestoreAutosave_Secondary),
+                    dialog.MessageText,
                     "破棄されることを文言で伝える（無言で消さない）");
             }
             finally
@@ -219,14 +234,16 @@ namespace Mrocks.Tests.EditMode
                 var dialog = root.AddComponent<ConfirmDialogView>();
                 dialog.Show(ConfirmReason.AlignYaw);
 
-                Assert.AreEqual("実行", dialog.PrimaryLabel);
+                Assert.AreEqual(UiStrings.Get(UiStringId.Dialog_AlignYaw_Primary), dialog.PrimaryLabel);
                 Assert.AreEqual(ConfirmReason.AlignYaw, dialog.Reason);
                 Assert.IsFalse(dialog.IsSecondaryVisible, "「実行 / キャンセル」の 2 択");
 
-                StringAssert.Contains("回転して動きます", dialog.MessageText,
-                    "データは変わらないが見た目は動くことを伝える（無言で動かさない）");
-                StringAssert.Contains("元に戻すボタンはありません", dialog.MessageText,
-                    "取り消せないことが実行前に分かるようにする");
+                // 文言の一部ではなく、本文そのものを固定する（ja の編集でテストが壊れないように）。
+                Assert.AreEqual(UiStrings.Get(UiStringId.Dialog_AlignYaw_Message), dialog.MessageText,
+                    "データは変わらないが見た目は動くこと・取り消せないことを伝える（無言で動かさない）");
+
+                int lines = dialog.MessageText.Split('\n').Length;
+                Assert.LessOrEqual(lines, 3, "本文は 3 行以内（設計 05 §8.4）");
             }
             finally
             {
@@ -278,7 +295,7 @@ namespace Mrocks.Tests.EditMode
                 var dialog = root.AddComponent<ConfirmDialogView>();
                 dialog.Show(ConfirmReason.LeaveWorldEditing);
 
-                Assert.AreEqual("保存して終了", dialog.PrimaryLabel);
+                Assert.AreEqual(UiStrings.Get(UiStringId.Dialog_Leave_Primary), dialog.PrimaryLabel);
                 Assert.IsTrue(dialog.IsSecondaryVisible);
             }
             finally

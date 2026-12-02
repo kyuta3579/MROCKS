@@ -10,6 +10,12 @@ namespace Mrocks.Core.Spec
     /// <remarks>
     /// Linear 値はハードコードしない。sRGB の hex から実行時に <see cref="Color.linear"/> を求める。
     /// 数値を焼き込むと sRGB/Linear の取り違えが起きるため（設計 02 §1.5 の実装指示）。
+    /// <para>
+    /// <b>色名（表示名）はここに置かない。</b>表示名はローカライズ対象の UI 文言であり、
+    /// <c>MROCKS.Core</c> が表示言語を知ることになる（設計 05 §5）。色名は
+    /// <c>Mrocks.App.Localization.UiStrings.GetColorName(BlockColorId)</c>（<c>Palette_Color_*</c>）が返す。
+    /// 旧 <c>DisplayNameJa</c> は設計 05 §5 に従って削除した。
+    /// </para>
     /// </remarks>
     public static class PaletteSpec
     {
@@ -30,22 +36,9 @@ namespace Mrocks.Core.Spec
             "#1A1A1A"  // Black  黒
         };
 
-        /// <summary>日本語の表示名。添字 = <see cref="BlockColorId"/> の値。</summary>
-        private static readonly string[] DisplayNameJaByColor =
-        {
-            "緑", "赤", "青", "黄色", "オレンジ", "ピンク", "シアン", "白", "黒"
-        };
-
         /// <summary>hex 文字列（sRGB）。範囲外は緑を返す。</summary>
         public static string Hex(BlockColorId color)
             => HexByColor[Index(color)];
-
-        /// <summary>表示名（日本語）。範囲外は空文字。</summary>
-        public static string DisplayNameJa(BlockColorId color)
-        {
-            int i = (int)color;
-            return i >= 0 && i < DisplayNameJaByColor.Length ? DisplayNameJaByColor[i] : string.Empty;
-        }
 
         /// <summary>sRGB の色。パースに失敗した場合はマゼンタ（目立たせる）。</summary>
         public static Color Srgb(BlockColorId color)

@@ -7,6 +7,7 @@ namespace Mrocks.Tests.PlayMode
     using UnityEngine.TestTools;
     using Mrocks.App.Bootstrap;
     using Mrocks.App.Interaction;
+    using Mrocks.App.Localization;
     using Mrocks.App.UI;
     using Mrocks.Core.Grid;
     using Mrocks.Core.Model;
@@ -132,7 +133,8 @@ namespace Mrocks.Tests.PlayMode
             var dialog = Object.FindAnyObjectByType<ConfirmDialogView>(FindObjectsInactive.Include);
             Assert.That(dialog, Is.Not.Null, "ConfirmDialogView がシーンにありません。");
             Assert.That(dialog.Reason, Is.EqualTo(ConfirmReason.ResetOrigin));
-            Assert.That(dialog.PrimaryLabel, Is.EqualTo("実行"), "「実行」ボタンが出ている");
+            Assert.That(dialog.PrimaryLabel, Is.EqualTo(UiStrings.Get(UiStringId.Dialog_ResetOrigin_Primary)),
+                "「実行」ボタンが出ている");
 
             // 実 UI の onClick を叩く（B-1 の本質: 押しても固まらないこと）。
             dialog.InvokePrimary();

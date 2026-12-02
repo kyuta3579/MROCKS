@@ -1,5 +1,6 @@
 namespace Mrocks.App.UI
 {
+    using Mrocks.App.Localization;
     using Mrocks.Platform;
 
     /// <summary>
@@ -16,25 +17,30 @@ namespace Mrocks.App.UI
     /// <c>TryEnable</c> が <c>false</c> を返す。それを「エラー」と書かず、
     /// 「この環境では遮蔽を使えません」と事実だけ伝える（設計 03 §4.4）。
     /// </para>
+    /// <para>
+    /// <b>文言は <see cref="UiStrings"/> から引く門番（facade）。</b>設計 05 §9.4 のとおり
+    /// <c>const string</c> を <c>public static string</c> プロパティへ変えた。呼び出し側は無変更で、
+    /// <b>呼ぶたびに現在言語の文言が返る</b>（言語切替が即座に効く）。
+    /// <c>const</c> を要求する文脈（<c>switch</c> の <c>case</c> ラベル・属性引数）では使っていない。
+    /// </para>
     /// </remarks>
     public static class OcclusionModeLabel
     {
         /// <summary>ソフト遮蔽が有効になったときの文言。</summary>
-        public const string SoftText = "遮蔽: ソフト";
+        public static string SoftText => UiStrings.Get(UiStringId.Occlusion_Soft);
 
         /// <summary>ハード遮蔽が有効になったときの文言。</summary>
-        public const string HardText = "遮蔽: ハード";
+        public static string HardText => UiStrings.Get(UiStringId.Occlusion_Hard);
 
         /// <summary>遮蔽を切ったときの文言。</summary>
-        public const string OffText = "遮蔽: オフ";
+        public static string OffText => UiStrings.Get(UiStringId.Occlusion_Off);
 
         /// <summary>この実行環境で遮蔽が使えないときの文言。</summary>
         /// <remarks>
         /// <b>Simulator を名指しする理由:</b>開発機（macOS）で最初に踏むのがこの経路なので、
         /// 「アプリの不具合ではなく環境の制約」であることをその場で伝える。
         /// </remarks>
-        public const string UnavailableText =
-            "この環境では遮蔽を使えません（Simulator は深度を供給しません）";
+        public static string UnavailableText => UiStrings.Get(UiStringId.Occlusion_Unavailable);
 
         /// <summary>
         /// 要求した <paramref name="mode"/> の結果を文言にする。

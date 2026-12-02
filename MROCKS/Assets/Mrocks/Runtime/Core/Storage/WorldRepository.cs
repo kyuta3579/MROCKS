@@ -234,7 +234,8 @@ namespace Mrocks.Core.Storage
                 ? $"'{worldId}' を読み込みました。{skippedBlocks} 個のブロックが不正のためスキップしました。"
                 : string.Empty;
 
-            return LoadResult.Ok(world, message);
+            // スキップ件数は UI でも使う（設計 05 §3.6）。Message はログ専用で翻訳されない。
+            return LoadResult.Ok(world, message, skippedBlocks);
         }
 
         // ------------------------------------------------------------------

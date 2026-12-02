@@ -304,8 +304,14 @@ namespace Mrocks.Core.Grid
 > **`Black` の扱い:** 100% 不透明だと周囲が暗い場合に「穴」に見える。`03-interaction-and-platform.md` §4.3 のとおり α 0.15 の輪郭を併用する。
 > **要確認（Q8）:** この 9 色は暫定値。ブランドカラーが決まれば差し替える（`PaletteSpec.HexByColor` の 1 箇所のみ変更すれば全 UI に反映される）。
 >
-> **実装済み:** `Runtime/Core/Spec/PaletteSpec.cs`。`Hex(color)` / `DisplayNameJa(color)`（日本語表示名）/ `Srgb(color)` / `Linear(color)` / `LinearWithAlpha(color, alphaPercent)`。
-> 9 色の hex と日本語名は**添字 = `BlockColorId` の値**で並んでいる（`PaletteSpecTests.AllColors_AreDistinct` / `AllColors_HaveJapaneseDisplayName` で固定）。
+> **実装済み:** `Runtime/Core/Spec/PaletteSpec.cs`。`Hex(color)` / `Srgb(color)` / `Linear(color)` / `LinearWithAlpha(color, alphaPercent)` / `Count`。
+> 9 色の hex は**添字 = `BlockColorId` の値**で並んでいる（`PaletteSpecTests.AllColors_AreDistinct` で固定）。
+>
+> **色名は `Core` に置かない（ローカライズ対応で移設 / `05-localization.md` §5）。**
+> 日本語表示名 `PaletteSpec.DisplayNameJa` は **削除**し、`ja` / `en` の両方を
+> `Mrocks.App.Localization.UiStrings.GetColorName(BlockColorId)` が返す（文字列 ID は `Palette_Color_*` の 9 個）。
+> 理由: `MROCKS.Core` は UI の表示言語を知らない層であり、言語追加のたびに `Core` を触ることになるため。
+> 固定先のテストも `PaletteSpecTests` から `UiStringTableTests`（ja / en の非空・非重複）へ移った。
 
 ---
 
@@ -1183,9 +1189,9 @@ if (_majorMesh == null || polygonChanged || yawChanged)
 
 | 環境 | 実パス |
 |---|---|
-| **Quest 3 / Android** | `/storage/emulated/0/Android/data/com.UnityTechnologies.com.unity.template.urpblank/files/MROCKS/` |
-| macOS Editor | `~/Library/Application Support/DefaultCompany/MROCKS/MROCKS/` |
-| macOS Player | `~/Library/Application Support/unity.DefaultCompany.MROCKS/MROCKS/` |
+| **Quest 3 / Android** | `/storage/emulated/0/Android/data/com.mrocks.app/files/MROCKS/`（2026-12-02 に applicationId を変更。旧 ID のデータは引き継がれない） |
+| macOS Editor | `~/Library/Application Support/Mrocks/MROCKS/MROCKS/` |
+| macOS Player | `~/Library/Application Support/unity.Mrocks.MROCKS/MROCKS/` |
 
 `Application.persistentDataPath` 配下（`docs` 表記）:
 

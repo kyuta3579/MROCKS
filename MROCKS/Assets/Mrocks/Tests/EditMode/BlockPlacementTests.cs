@@ -221,7 +221,10 @@ namespace Mrocks.Tests.EditMode
             Assert.IsFalse(_session.TryAddBlock(new BlockData(cell, new Int3(1, 1, 1), BlockColorId.Red, 100), out string reason));
 
             Assert.AreEqual(1, _session.World.BlockCount, "重複は増えない");
-            StringAssert.Contains("同じ領域", reason);
+
+            // 理由の文言は PlacementRejectionLabel 側で固定済み（設計 05 §9.3）。
+            // ここは「拒否された理由が説明されている」ことだけを見る。
+            Assert.IsFalse(string.IsNullOrEmpty(reason), "拒否理由が空（無言で失敗させない）");
         }
 
         /// <summary>床下を指すとクランプされ、cell.Y >= 0 になる（設計 02 §2.2）。</summary>

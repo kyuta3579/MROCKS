@@ -4,6 +4,7 @@ namespace Mrocks.App.Bootstrap
     using System.Collections.Generic;
     using Mrocks.App.Interaction;
     using Mrocks.App.Lifecycle;
+    using Mrocks.App.Localization;
     using Mrocks.App.UI;
     using Mrocks.App.World;
     using Mrocks.Core.Grid;
@@ -122,6 +123,20 @@ namespace Mrocks.App.Bootstrap
         private IAppLifecycleSource _lifecycle;
         private IFloorSurfaceProvider _floorProvider;
 
+        /// <summary>言語の解決・保存・変更通知（設計 05 §4.3 / §7.3）。</summary>
+        /// <remarks>
+        /// <para>
+        /// <b>現在言語を書き換えてよい唯一の経路。</b>パネルは <see cref="UiStrings"/> を読むだけで、
+        /// ここ（<see cref="OnLanguageRequested"/> → <see cref="UiLanguageService.SetLanguage"/>）を
+        /// 通してのみ言語が変わる（設計 05 §4.1）。<b>このクラスから <c>UiStrings</c> へ代入しない。</b>
+        /// </para>
+        /// <para>
+        /// <b>テスト用の差し替え口を作らない。</b>EditMode は <see cref="StartupPanelView"/> と
+        /// <see cref="UiLanguageService"/> を直接組み立てて検証する（<c>AppRoot</c> はシーン依存）。
+        /// </para>
+        /// </remarks>
+        private UiLanguageService _languageService;
+
         /// <summary><see cref="SetSession"/> で購読したセッション（解除先を間違えないため保持）。</summary>
         private WorldSession _dirtySubscribedSession;
 
@@ -155,6 +170,13 @@ namespace Mrocks.App.Bootstrap
 
         /// <summary>床の配信役（未設定なら null）。</summary>
         public FloorSurfaceService FloorService => _floorService;
+
+        /// <summary>言語サービス（<see cref="Awake"/> で生成済み）。</summary>
+        /// <remarks>
+        /// <b>診断 / PlayMode テスト用に公開する。</b>ここから <c>SetLanguage</c> を呼ぶ経路は作らない
+        /// （UI の <see cref="StartupPanelView.LanguageRequested"/> が唯一の入口）。
+        /// </remarks>
+        public UiLanguageService LanguageService => _languageService;
 
         /// <summary>遮蔽の <see cref="IOcclusionProvider.TryEnable"/> の結果（未要求なら null）。</summary>
         /// <remarks>
@@ -223,6 +245,17 @@ namespace Mrocks.App.Bootstrap
             //      service 自身の Awake（-420）は AppRoot（-450）より後なので、
             //      provider の受け渡しはここで済ませる（service 側は既に設定済みなら触らない）。
             WireFloor();
+
+            // 2.8) 言語。パネルの BuildUi より前に現在言語を確定させる（設計 05 §7.3）。
+            //      AppRoot（-450）は PanelView（0）より先に Awake を走らせるので、
+            //      ここで初期化すれば最初の BuildUi が正しい言語で組まれる。
+            _languageService = new UiLanguageService(
+                new PlayerPrefsLanguagePreferenceStore(),
+                UiLanguageService.DetectDeviceLanguage());
+
+            // Initialize は Changed を発火しない（設計 05 §4.3）。初期表示は
+            // InitializePanels の SetLanguageSelection で枠を合わせる。
+            _languageService.Initialize();
 
             // 3) UI・入力の初期状態。全部隠しておく（Boot 中は何も見せない）。
             InitializePanels();
@@ -447,8 +480,7 @@ namespace Mrocks.App.Bootstrap
 
             // 「保存済みを読み込むと反映できます」は嘘だった（LoadRequestedWorld は worlds/*.json しか読まない）。
             // 実際の復元導線は起動時の確認ダイアログ 1 本にした（レビュー N-3）。
-            ShowToast($"前回の未保存の変更が自動保存されています（ブロック {autosaved.BlockCount} 個）。" +
-                      "「復元する」で編集を続けられます。");
+            ShowToast(UiStrings.Format(UiStringId.Toast_AutosaveDetected, autosaved.BlockCount));
             return true;
         }
 
@@ -548,6 +580,10 @@ namespace Mrocks.App.Bootstrap
 
             if (_startupPanel != null)
             {
+                // 言語の選択枠を表示前に合わせる（設計 05 §7.3 / T3 要件 11）。
+                // 編集モード中に言語が挟まる経路は今は無いが、表示のたびに正典から引く。
+                _startupPanel.SetLanguageSelection(CurrentLanguage);
+
                 // 非アクティブから戻すと Awake → BuildUi が走るので、中身の差し替えはその後。
                 _startupPanel.SetVisible(true);
                 _startupPanel.SetWorlds(ListWorlds());
@@ -780,7 +816,7 @@ namespace Mrocks.App.Bootstrap
 
             if (string.IsNullOrEmpty(worldId))
             {
-                _startupPanel?.ShowError("読み込むワールドが選択されていません。");
+                _startupPanel?.ShowError(UiStrings.Get(UiStringId.Startup_NoSelectionError));
                 _stateMachine.NotifyLoadFinished(false);
                 return;
             }
@@ -789,7 +825,14 @@ namespace Mrocks.App.Bootstrap
 
             if (!result.IsOk)
             {
-                _startupPanel?.ShowError(result.Message);
+                // Message は日本語のログ用文字列。UI へは理由から訳した文言を出す（設計 05 §3.6）。
+                _startupPanel?.ShowError(LoadFailureLabel.Describe(result));
+
+                // 退避先（corrupt/ へ移動した等）は翻訳対象外の診断情報なので、UI ではなくログへ出す。
+                // ここを落とすと「ファイルが壊れている」しか伝わらず、自分のワールドが
+                // corrupt/ へ移動されたことをユーザーもサポートも知れない（レビュー指摘 N-2）。
+                Log($"ワールドを読み込めませんでした: id={worldId} reason={result.Reason} message={result.Message}");
+
                 _stateMachine.NotifyLoadFinished(false);
                 return;
             }
@@ -799,7 +842,14 @@ namespace Mrocks.App.Bootstrap
 
             SetSession(session, _repository);
             _startupPanel?.ShowError(string.Empty);
-            Log($"ワールドを読み込みました: id={worldId} blocks={result.World.BlockCount}");
+            Log($"ワールドを読み込みました: id={worldId} blocks={result.World.BlockCount} skipped={result.SkippedBlocks}");
+
+            // 一部のブロックが不正で読み飛ばされたことを伝える（設計 05 §3.6）。
+            // Message はログ用の日本語なので UI には出さない。
+            if (result.SkippedBlocks > 0)
+            {
+                ShowToast(UiStrings.Format(UiStringId.Toast_LoadSkippedBlocks, result.SkippedBlocks));
+            }
 
             _stateMachine.NotifyLoadFinished(true);
         }
@@ -818,12 +868,12 @@ namespace Mrocks.App.Bootstrap
             {
                 _session.MarkSaved();
                 _repository.DeleteAutosave(_session.World.Id, out _);
-                ShowToast("保存しました");
+                ShowToast(UiStrings.Get(UiStringId.Toast_SaveOk));
                 Log($"ワールドを保存しました: id={_session.World.Id} blocks={_session.World.BlockCount}");
             }
             else
             {
-                ShowToast("保存に失敗しました");
+                ShowToast(UiStrings.Get(UiStringId.Toast_SaveFailed));
                 Debug.LogError($"[MROCKS] 保存に失敗しました: {error}");
             }
 
@@ -891,7 +941,8 @@ namespace Mrocks.App.Bootstrap
                         _worldRenderer.RefreshFrame(_session.World.Frame);
                     }
 
-                    ShowToast($"原点を再設定しました（セル差分 {delta.X},{delta.Y},{delta.Z}）");
+                    ShowToast(UiStrings.Format(
+                        UiStringId.Toast_OriginReset, delta.X, delta.Y, delta.Z));
                     Log($"原点を再設定しました: origin={_session.World.Frame.Origin} delta={delta}");
                     UpdateDirtyBadge();
                 },
@@ -935,7 +986,9 @@ namespace Mrocks.App.Bootstrap
             Transform eye = ResolveEye();
             if (eye == null)
             {
-                ShowToast("正面の向きが取れません。");
+                // 目線が取れない = 正面が分からない。DegenerateForward と同じ案内にする
+                // （「水平方向を向いてから押してください」はこの場合も正しい）。
+                ShowToast(UiStrings.Get(UiStringId.Toast_YawDegenerate));
                 return;
             }
 
@@ -951,11 +1004,11 @@ namespace Mrocks.App.Bootstrap
                 switch (outcome)
                 {
                     case YawAlignOutcome.DegenerateForward:
-                        ShowToast("正面の向きが取れません。水平方向を向いてから押してください。");
+                        ShowToast(UiStrings.Get(UiStringId.Toast_YawDegenerate));
                         break;
 
                     case YawAlignOutcome.AlreadyAligned:
-                        ShowToast("Z 軸は既に正面を向いています。");
+                        ShowToast(UiStrings.Get(UiStringId.Toast_YawAlreadyAligned));
                         break;
 
                     case YawAlignOutcome.NoWorld:
@@ -963,7 +1016,7 @@ namespace Mrocks.App.Bootstrap
                         break;
 
                     default:
-                        ShowToast("Z 軸を合わせられませんでした。");
+                        ShowToast(UiStrings.Get(UiStringId.Toast_YawNoWorld));
                         break;
                 }
 
@@ -981,7 +1034,9 @@ namespace Mrocks.App.Bootstrap
 
             // 4) 結果を数値で返す（「思ったより回った / 回らなかった」を確認できるように）。
             float delta = GridYaw.DeltaDegrees(previousYaw, yaw);
-            ShowToast($"Z 軸を正面に合わせました（回転 {delta:+0.0;-0.0;0.0}°）");
+            ShowToast(UiStrings.Format(
+                UiStringId.Toast_YawAligned,
+                delta.ToString("+0.0;-0.0;0.0", System.Globalization.CultureInfo.InvariantCulture)));
 
             Log($"Z 軸を正面に合わせました: yaw {previousYaw:0.0}° → {yaw:0.0}° " +
                 $"origin={_session.World.Frame.Origin} blocks={_session.World.BlockCount}");
@@ -1007,7 +1062,7 @@ namespace Mrocks.App.Bootstrap
 
             if (!_repository.TryLoadAutosave(worldId, out WorldData restored))
             {
-                ShowToast("オートセーブを読み込めませんでした。破棄しました。");
+                ShowToast(UiStrings.Get(UiStringId.Toast_AutosaveUnreadable));
                 _repository.DeleteAutosave(worldId, out _);
                 return;
             }
@@ -1024,7 +1079,7 @@ namespace Mrocks.App.Bootstrap
 
             // 状態機械を編集モードへ進める（セッションは既に用意済み）。
             _stateMachine.EnterEditingWithRestoredWorld();
-            ShowToast($"前回の変更を復元しました（ブロック {restored.BlockCount} 個・未保存）");
+            ShowToast(UiStrings.Format(UiStringId.Toast_AutosaveRestored, restored.BlockCount));
         }
 
         /// <summary>オートセーブの復元を拒否した。ファイルを消して二度と聞かない。</summary>
@@ -1093,11 +1148,18 @@ namespace Mrocks.App.Bootstrap
         {
             ShowAllPanels(false);
 
+            // 言語の変更通知（設計 05 §7.3）。パネルと同じく InitializePanels / UnsubscribePanels で対にする。
+            if (_languageService != null) _languageService.Changed += OnLanguageChanged;
+
             if (_startupPanel != null)
             {
                 _startupPanel.NewWorldRequested += OnNewWorldPressed;
                 _startupPanel.LoadWorldRequested += OnLoadWorldPressed;
                 _startupPanel.QuitRequested += RequestQuit;
+
+                // 言語セレクタ（設計 05 §7.3）。表示前に現在言語の枠を合わせる。
+                _startupPanel.LanguageRequested += OnLanguageRequested;
+                _startupPanel.SetLanguageSelection(CurrentLanguage);
             }
 
             if (_palettePanel != null)
@@ -1148,11 +1210,15 @@ namespace Mrocks.App.Bootstrap
         /// </remarks>
         private void UnsubscribePanels()
         {
+            // 言語の変更通知を先に外す（_languageService はパネルより寿命が長い）。
+            if (_languageService != null) _languageService.Changed -= OnLanguageChanged;
+
             if (_startupPanel != null)
             {
                 _startupPanel.NewWorldRequested -= OnNewWorldPressed;
                 _startupPanel.LoadWorldRequested -= OnLoadWorldPressed;
                 _startupPanel.QuitRequested -= RequestQuit;
+                _startupPanel.LanguageRequested -= OnLanguageRequested;
             }
 
             if (_palettePanel != null)
@@ -1180,6 +1246,83 @@ namespace Mrocks.App.Bootstrap
                 _confirmDialog.SecondaryRequested -= OnConfirmSecondary;
                 _confirmDialog.CancelRequested -= OnConfirmCancel;
             }
+        }
+
+        // ------------------------------------------------------------------
+        // 言語の切り替え（設計 05 §7.3）
+        // ------------------------------------------------------------------
+
+        /// <summary>現在の言語（正典は <see cref="UiLanguageService"/>）。</summary>
+        /// <remarks>
+        /// <b>サービスが無いときは <see cref="UiLanguage.En"/>。</b><c>AppRoot</c> の初期化が
+        /// 済んでいない経路でも <c>null</c> を返さない（<see cref="UiLanguage"/> の既定値と同じ側）。
+        /// <b><c>UiStrings</c> から読み直さない</b>のは、書き込み経路を 1 つに保つため
+        /// （設計 05 §4.1「書き込むのは <see cref="UiLanguageService"/> だけ」）。
+        /// </remarks>
+        private UiLanguage CurrentLanguage => _languageService != null ? _languageService.Current : UiLanguage.En;
+
+        /// <summary>
+        /// 言語セレクタが押された。<b>ここで初めて言語を変える</b>（設計 05 §7.3 の 2 段目）。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>切り替えの入口を 1 つに保つ。</b><see cref="StartupPanelView.LanguageRequested"/> は
+        /// 「押された」ことを伝えるだけで、現在言語も保存値も触らない。実際の反映は
+        /// <see cref="UiLanguageService.SetLanguage"/> が一手に行う（設計 05 §4.1）。
+        /// </para>
+        /// <para>
+        /// <b>保存に失敗しても切り替わる。</b><see cref="UiLanguageService.SetLanguage"/> が
+        /// 例外を握るので、ここで <c>try/catch</c> を書かない（設計 05 §4.3）。
+        /// </para>
+        /// </remarks>
+        private void OnLanguageRequested(UiLanguage language)
+        {
+            if (_languageService == null) return;
+
+            _languageService.SetLanguage(language);
+            Log($"言語を切り替えました: {language}");
+        }
+
+        /// <summary>
+        /// 言語が変わった。<b>表示中の全パネルの文言を新しい言語へ差し替える</b>（設計 05 §7.3 の 4 段目）。
+        /// </summary>
+        /// <remarks>
+        /// <b>同じ値への <c>SetLanguage</c> では呼ばれない</b>（<see cref="UiLanguageService"/> が
+        /// 発火を抑える）。ここで <c>SetVisible</c> も <c>BuildUi</c> も呼ばない。
+        /// </remarks>
+        private void OnLanguageChanged(UiLanguage language)
+        {
+            ApplyLanguageToPanels();
+            Log($"表示言語を反映しました: {language}");
+        }
+
+        /// <summary>
+        /// 全パネルへ現在言語を配信する。設計 05 §7.3 の順序をそのまま辿る。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b><see cref="PanelView.ApplyLanguage"/> は GameObject を作らない。</b>
+        /// 登録簿の <c>Text</c> を引き直し、必要な View だけ <c>OnApplyLanguage</c> で
+        /// 行や本文を作り直す（設計 05 §7.2）。
+        /// </para>
+        /// <para>
+        /// <b>null ガードを省かない。</b>シーンには未設定のパネルがありうる
+        /// （<c>InitializePanels</c> と同じ扱い）。ツールパネルが無くても起動パネルは翻訳される。
+        /// </para>
+        /// <para>
+        /// <b>選択枠も合わせる。</b>言語は <see cref="UiLanguageService"/> から来るので、
+        /// <c>SetLanguageSelection</c> に同じ値を渡すだけでよい（イベントは出ない）。
+        /// </para>
+        /// </remarks>
+        private void ApplyLanguageToPanels()
+        {
+            if (_startupPanel != null) _startupPanel.ApplyLanguage();
+            if (_palettePanel != null) _palettePanel.ApplyLanguage();
+            if (_toolPanel != null) _toolPanel.ApplyLanguage();
+            if (_confirmDialog != null) _confirmDialog.ApplyLanguage();
+            if (_statusBanner != null) _statusBanner.ApplyLanguage();
+
+            if (_startupPanel != null) _startupPanel.SetLanguageSelection(CurrentLanguage);
         }
 
         private void ShowAllPanels(bool visible)
@@ -1512,7 +1655,7 @@ namespace Mrocks.App.Bootstrap
 
         private void ShowLoadingBanner()
         {
-            ShowToast("読み込み中...");
+            ShowToast(UiStrings.Get(UiStringId.Common_Loading));
         }
 
         private void ResolveReferences()

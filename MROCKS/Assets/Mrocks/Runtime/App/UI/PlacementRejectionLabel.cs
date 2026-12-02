@@ -1,5 +1,6 @@
 namespace Mrocks.App.UI
 {
+    using Mrocks.App.Localization;
     using Mrocks.Core.Grid;
 
     /// <summary>
@@ -18,6 +19,11 @@ namespace Mrocks.App.UI
     /// トーストを出すと毎フレーム鳴り続ける。呼び出し側は「空文字なら出さない」だけでよい。
     /// </para>
     /// <para>
+    /// <b>文言は <see cref="UiStrings"/> から引く門番（facade）。</b>設計 05 §9.4 のとおり
+    /// <c>const string</c> を <c>public static string</c> プロパティへ変えた。呼び出し側は無変更で、
+    /// <b>呼ぶたびに現在言語の文言が返る</b>。
+    /// </para>
+    /// <para>
     /// <b><c>switch</c> 式を使わない理由:</b><c>Runtime/App/csc.rsp</c> に
     /// <c>-warnaserror:CS8509</c> があるため、<see cref="PlacementRejection"/> に値を足したときに
     /// <b>黙って既定文言へ落ちるのではなくコンパイルが止まる</b>必要がある。ただし
@@ -31,16 +37,16 @@ namespace Mrocks.App.UI
     public static class PlacementRejectionLabel
     {
         /// <summary>床の上でも既存ブロックの面の隣でもないときの文言。</summary>
-        public const string NotOnFloorOrAdjacentText =
-            "そこには置けません（床の上か、ブロックに接する場所に置いてください）";
+        public static string NotOnFloorOrAdjacentText
+            => UiStrings.Get(UiStringId.Placement_NotOnFloorOrAdjacent);
 
         /// <summary>ブロックの寸法が床からはみ出すときの文言。</summary>
-        public const string FootprintOutOfFloorText =
-            "そこには置けません（ブロックが床からはみ出します）";
+        public static string FootprintOutOfFloorText
+            => UiStrings.Get(UiStringId.Placement_FootprintOutOfFloor);
 
         /// <summary>配置済みブロックと重なるときの文言。</summary>
-        public const string OverlapsExistingBlockText =
-            "そこには置けません（ブロックが重なります）";
+        public static string OverlapsExistingBlockText
+            => UiStrings.Get(UiStringId.Placement_OverlapsExistingBlock);
 
         /// <summary>
         /// 理由の文言。<b>空文字なら何も出さない</b>（= 置ける）。

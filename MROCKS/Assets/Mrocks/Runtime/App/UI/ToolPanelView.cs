@@ -2,6 +2,7 @@ namespace Mrocks.App.UI
 {
     using System;
     using System.Collections.Generic;
+    using Mrocks.App.Localization;
     using Mrocks.Platform;
     using UnityEngine;
     using UnityEngine.UI;
@@ -144,7 +145,10 @@ namespace Mrocks.App.UI
             if (_dirtyBadge == null) return;
 
             _dirtyBadge.gameObject.SetActive(isDirty);
-            _dirtyBadge.text = isDirty ? "● 未保存" : string.Empty;
+
+            // 文言は現在言語で引く（設計 05 §7.2）。バッジは BindText で登録していない
+            // （表示 / 非表示が状態由来なので、空文字との切り替えをここで行う）。
+            _dirtyBadge.text = isDirty ? UiStrings.Get(UiStringId.Tool_DirtyBadge) : string.Empty;
         }
 
         /// <summary>グリッド表示のトグル状態を UI 発火なしで設定する。</summary>
@@ -181,6 +185,23 @@ namespace Mrocks.App.UI
             }
         }
 
+        /// <summary>
+        /// 言語切替後の追加処理。<b>未保存バッジの文言を引き直す</b>（設計 05 §7.4）。
+        /// </summary>
+        /// <remarks>
+        /// <b>バッジは <see cref="PanelView.BindText(Text, UiStringId)"/> に登録していない。</b>
+        /// 表示 / 非表示が <see cref="SetDirty"/> の状態由来で、非表示のときは空文字にする必要があるため、
+        /// 登録簿の「常に同じ解決関数を呼ぶ」方式に載せられない。ここで<b>同じ状態のまま</b>
+        /// 文言だけを現在言語へ更新する（<c>SetActive</c> は呼ばない＝表示状態を変えない）。
+        /// </remarks>
+        protected override void OnApplyLanguage()
+        {
+            if (_dirtyBadge == null) return;
+            if (!_dirtyBadge.gameObject.activeSelf) return;
+
+            _dirtyBadge.text = UiStrings.Get(UiStringId.Tool_DirtyBadge);
+        }
+
         // ------------------------------------------------------------------
         // 組み立て
         // ------------------------------------------------------------------
@@ -198,11 +219,12 @@ namespace Mrocks.App.UI
             bgRect.offsetMin = Vector2.zero;
             bgRect.offsetMax = Vector2.zero;
 
-            Text header = UiFactory.CreateText(Body, "Header", "[MROCKS] ツール", 24, TextAnchor.MiddleLeft);
+            Text header = UiFactory.CreateText(Body, "Header", string.Empty, 24, TextAnchor.MiddleLeft);
+            BindText(header, UiStringId.Tool_Header);
             PlaceTop(header.rectTransform, 6f, 34f);
 
             _dirtyBadge = UiFactory.CreateText(
-                Body, "DirtyBadge", "● 未保存", 18, TextAnchor.MiddleRight, UiFactory.ErrorColor);
+                Body, "DirtyBadge", string.Empty, 18, TextAnchor.MiddleRight, UiFactory.ErrorColor);
             PlaceTop(_dirtyBadge.rectTransform, 6f, 34f);
             _dirtyBadge.gameObject.SetActive(false);
 
@@ -211,7 +233,8 @@ namespace Mrocks.App.UI
             float top = 52f;
 
             // グリッド表示トグル。
-            _gridToggle = UiFactory.CreateToggle(Body, "GridToggle", "グリッド表示");
+            _gridToggle = UiFactory.CreateToggle(Body, "GridToggle", string.Empty);
+            BindText(_gridToggle.GetComponentInChildren<Text>(), UiStringId.Tool_GridToggle);
             RectTransform toggleRect = _gridToggle.GetComponent<RectTransform>();
             PlaceTop(toggleRect, top, buttonHeight, 24f, 24f);
             _gridToggle.isOn = true;
@@ -229,7 +252,8 @@ namespace Mrocks.App.UI
 
             top += occlusionHeight + gap;
 
-            Button reset = UiFactory.CreateButton(Body, "ResetOriginButton", "原点を再設定", 20);
+            Button reset = UiFactory.CreateButton(Body, "ResetOriginButton", string.Empty, 20);
+            BindText(reset.GetComponentInChildren<Text>(), UiStringId.Tool_ResetOrigin);
             PlaceTop(reset.GetComponent<RectTransform>(), top, buttonHeight, 24f, 24f);
             reset.onClick.AddListener(() => OriginResetRequested?.Invoke());
 
@@ -237,25 +261,29 @@ namespace Mrocks.App.UI
 
             // ★Phase 24: Z 軸を正面に（「原点を再設定」の直後 = 同じ「座標系を操作する」機能の隣）。
             // 既存ボタンの相対順序（原点 → 保存 → 離脱 → 終了）は変えない。
-            Button yawAlign = UiFactory.CreateButton(Body, "YawAlignButton", "Z 軸を正面に", 20);
+            Button yawAlign = UiFactory.CreateButton(Body, "YawAlignButton", string.Empty, 20);
+            BindText(yawAlign.GetComponentInChildren<Text>(), UiStringId.Tool_AlignYaw);
             PlaceTop(yawAlign.GetComponent<RectTransform>(), top, buttonHeight, 24f, 24f);
             yawAlign.onClick.AddListener(() => YawAlignRequested?.Invoke());
 
             top += buttonHeight + gap;
 
-            Button save = UiFactory.CreateButton(Body, "SaveButton", "保存", 22, UiFactory.SelectedColor);
+            Button save = UiFactory.CreateButton(Body, "SaveButton", string.Empty, 22, UiFactory.SelectedColor);
+            BindText(save.GetComponentInChildren<Text>(), UiStringId.Tool_Save);
             PlaceTop(save.GetComponent<RectTransform>(), top, buttonHeight, 24f, 24f);
             save.onClick.AddListener(() => SaveRequested?.Invoke());
 
             top += buttonHeight + gap;
 
-            Button leave = UiFactory.CreateButton(Body, "LeaveButton", "編集モードを終了", 20);
+            Button leave = UiFactory.CreateButton(Body, "LeaveButton", string.Empty, 20);
+            BindText(leave.GetComponentInChildren<Text>(), UiStringId.Tool_Leave);
             PlaceTop(leave.GetComponent<RectTransform>(), top, buttonHeight, 24f, 24f);
             leave.onClick.AddListener(() => LeaveRequested?.Invoke());
 
             top += buttonHeight + gap;
 
-            Button quit = UiFactory.CreateButton(Body, "QuitButton", "終了", 20, UiFactory.ButtonColor);
+            Button quit = UiFactory.CreateButton(Body, "QuitButton", string.Empty, 20, UiFactory.ButtonColor);
+            BindText(quit.GetComponentInChildren<Text>(), UiStringId.Tool_Quit);
             PlaceTop(quit.GetComponent<RectTransform>(), top, buttonHeight, 24f, 24f);
             quit.onClick.AddListener(() => QuitRequested?.Invoke());
 
@@ -286,15 +314,16 @@ namespace Mrocks.App.UI
 
             // インデックス 0 = <see cref="OcclusionMode.Soft"/> / 1 = <see cref="OcclusionMode.Hard"/>。
             OcclusionMode[] modes = { OcclusionMode.Soft, OcclusionMode.Hard };
-            string[] labels =
+            UiStringId[] labelIds =
             {
-                OcclusionModeLabel.SoftText,   // "遮蔽: ソフト"
-                OcclusionModeLabel.HardText    // "遮蔽: ハード"
+                UiStringId.Occlusion_Soft,
+                UiStringId.Occlusion_Hard
             };
 
             for (int i = 0; i < modes.Length; i++)
             {
-                Toggle toggle = UiFactory.CreateToggle(row, "Occlusion_" + modes[i], labels[i], 18);
+                Toggle toggle = UiFactory.CreateToggle(row, "Occlusion_" + modes[i], string.Empty, 18);
+                BindText(toggle.GetComponentInChildren<Text>(), labelIds[i]);
 
                 RectTransform rect = toggle.GetComponent<RectTransform>();
                 rect.anchorMin = new Vector2(0f, 0f);
