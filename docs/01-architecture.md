@@ -285,7 +285,7 @@ Assets/Mrocks/
 │   │   ├── Spec/
 │   │   │   ├── BlockSpec.cs           辺6段階・9色・透明度・MaxBlocksPerWorld の正典
 │   │   │   ├── GridSpec.cs            CellSize / 表示範囲 / SnapEpsilonCells
-│   │   │   └── PaletteSpec.cs         9色の sRGB hex と日本語表示名
+│   │   │   └── PaletteSpec.cs         9色の sRGB hex（表示名は App/Localization 側）
 │   │   ├── Model/
 │   │   │   ├── BlockData.cs            Clone() / HasSameBounds() / IsValid()
 │   │   │   ├── WorldData.cs

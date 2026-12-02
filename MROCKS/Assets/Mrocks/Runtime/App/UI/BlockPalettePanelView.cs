@@ -5,6 +5,7 @@ namespace Mrocks.App.UI
     using UnityEngine;
     using UnityEngine.UI;
     using Mrocks.App.Interaction;
+    using Mrocks.App.Localization;
     using Mrocks.Core.Model;
     using Mrocks.Core.Spec;
 
@@ -185,6 +186,68 @@ namespace Mrocks.App.UI
         /// <summary>見本の上端（px）。</summary>
         private const float PreviewTop = AlphaRowTop + SizeRowHeight + 8f;
 
+        /// <summary>
+        /// 透明度ラベルの幅（px）。
+        /// </summary>
+        /// <remarks>
+        /// <b>64 → 76 へ広げた理由（実測）:</b> 旧値 <c>64</c> は日本語「透明度」（18pt / 54px）を
+        /// 前提にしていた。英語 <c>Opacity</c> は <b>18pt で 65px</b> あり 1px 足りず、
+        /// <c>horizontalOverflow = Wrap</c> で 2 行（43px）へ折り返してラベル枠 26px を超えていた。
+        /// 余裕を見て 76px とする（日本語 54px / 英語 65px のどちらも 1 行）。
+        /// </remarks>
+        private const float AlphaLabelWidth = 76f;
+
+        /// <summary>
+        /// 透明度スライダーの左端（px）。<c>12 + <see cref="AlphaLabelWidth"/></c> の直後から始める。
+        /// </summary>
+        /// <remarks>
+        /// <b>80 → 92 へ動かした理由:</b> ラベルを 64 → 76 に広げたので、
+        /// 旧値 <c>80</c> ではスライダーがラベルに 4px 食い込む。ラベル右端（12 + 76 = 88）に
+        /// 4px の間隔を足した 92 を開始位置にする。
+        /// </remarks>
+        private const float AlphaSliderLeft = 92f;
+
+        /// <summary>透明度の数値表示（<c>100%</c>）の幅（px）。</summary>
+        private const float AlphaValueWidth = 56f;
+
+        /// <summary>透明度の数値表示の右マージン（px）。</summary>
+        private const float AlphaValueRight = 12f;
+
+        /// <summary>透明度の数値表示の左端（px）。右寄せで固定する。</summary>
+        private const float AlphaValueLeft = PanelWidth - AlphaValueWidth - AlphaValueRight;
+
+        /// <summary>
+        /// 透明度スライダーの幅（px）。<b>数値表示の左端を越えない</b>よう 4px 空ける。
+        /// </summary>
+        /// <remarks>
+        /// 旧式は <c>PanelWidth - 80 - 72</c>（= 328px）と**数値表示の実座標と無関係な数字**だった。
+        /// 開始位置（<see cref="AlphaSliderLeft"/>）と数値表示の左端（<see cref="AlphaValueLeft"/>）から
+        /// 導く式へ直し、<b>右端が数値表示に食い込まないことを式で保証する</b>。
+        /// </remarks>
+        private const float AlphaSliderWidth = AlphaValueLeft - AlphaSliderLeft - 4f;
+
+        /// <summary>
+        /// 見本ラベルの幅（px）。
+        /// </summary>
+        /// <remarks>
+        /// <b>44 → 68 へ広げた理由（実測）:</b> 旧値 <c>44</c> は日本語「見本」（16pt / 32px）を
+        /// 前提にしていた。英語 <c>Preview</c> は <b>16pt で 58px</b> あり、
+        /// 2 行（38px）へ折り返してラベル枠 26px を超えていた。
+        /// </remarks>
+        private const float PreviewLabelWidth = 68f;
+
+        /// <summary>
+        /// 見本スウォッチの左端（px）。<c>12 + <see cref="PreviewLabelWidth"/></c> の直後から始める。
+        /// </summary>
+        /// <remarks><b>60 → 84 へ動かした理由:</b> ラベルを 44 → 68 に広げたため（右端 80 + 間隔 4）。</remarks>
+        private const float PreviewSwatchLeft = 84f;
+
+        /// <summary>見本スウォッチの右マージン（px）。</summary>
+        private const float PreviewSwatchRight = 12f;
+
+        /// <summary>見本スウォッチの幅（px）。旧式の <c>PanelWidth - 60 - 12</c> を開始位置から導く。</summary>
+        private const float PreviewSwatchWidth = PanelWidth - PreviewSwatchLeft - PreviewSwatchRight;
+
         // ------------------------------------------------------------------
         // 公開 API（外部から状態を流し込む）
         // ------------------------------------------------------------------
@@ -230,7 +293,8 @@ namespace Mrocks.App.UI
             bgRect.offsetMin = Vector2.zero;
             bgRect.offsetMax = Vector2.zero;
 
-            Text header = UiFactory.CreateText(Body, "Header", "[MROCKS] ブロック", 24, TextAnchor.MiddleLeft);
+            Text header = UiFactory.CreateText(Body, "Header", string.Empty, 24, TextAnchor.MiddleLeft);
+            BindText(header, UiStringId.Palette_Header);
             PlaceTop(header.rectTransform, 6f, 34f);
 
             BuildModeToggles();
@@ -259,7 +323,12 @@ namespace Mrocks.App.UI
         private void BuildModeToggles()
         {
             // PlacementMode の値（Place=0 / Delete=1）の順に並べる。
-            string[] labels = { "配置", "削除" };
+            // 文言は UiStringId で登録する（設計 05 §7.2。const 配列に文字列を持たない）。
+            UiStringId[] labelIds =
+            {
+                UiStringId.Palette_ModePlace,
+                UiStringId.Palette_ModeDelete
+            };
 
             const float gap = 8f;
             float width = (PanelWidth - 24f - gap) * 0.5f;
@@ -277,7 +346,7 @@ namespace Mrocks.App.UI
             var toggleGroup = groupGo.AddComponent<ToggleGroup>();
             toggleGroup.allowSwitchOff = false;
 
-            for (int i = 0; i < labels.Length; i++)
+            for (int i = 0; i < labelIds.Length; i++)
             {
                 var mode = (PlacementMode)i;
 
@@ -290,7 +359,9 @@ namespace Mrocks.App.UI
                 rect.sizeDelta = new Vector2(width, 0f);
 
                 Text caption = UiFactory.CreateText(
-                    image.transform, "Label", labels[i], 18, TextAnchor.MiddleCenter);
+                    image.transform, "Label", string.Empty, 18, TextAnchor.MiddleCenter);
+                BindText(caption, labelIds[i]);
+
                 RectTransform captionRect = caption.rectTransform;
                 captionRect.anchorMin = Vector2.zero;
                 captionRect.anchorMax = Vector2.one;
@@ -441,12 +512,13 @@ namespace Mrocks.App.UI
         {
             float top = AlphaRowTop;
 
-            Text label = UiFactory.CreateText(Body, "AlphaLabel", "透明度", 18, TextAnchor.MiddleLeft);
+            Text label = UiFactory.CreateText(Body, "AlphaLabel", string.Empty, 18, TextAnchor.MiddleLeft);
+            BindText(label, UiStringId.Palette_AlphaLabel);
             label.rectTransform.anchorMin = new Vector2(0f, 1f);
             label.rectTransform.anchorMax = new Vector2(0f, 1f);
             label.rectTransform.pivot = new Vector2(0f, 1f);
             label.rectTransform.anchoredPosition = new Vector2(12f, -top);
-            label.rectTransform.sizeDelta = new Vector2(64f, SizeRowHeight);
+            label.rectTransform.sizeDelta = new Vector2(AlphaLabelWidth, SizeRowHeight);
 
             _alphaSlider = UiFactory.CreateSlider(
                 Body, "AlphaSlider", BlockSpec.MinAlphaPercent, BlockSpec.MaxAlphaPercent);
@@ -454,8 +526,8 @@ namespace Mrocks.App.UI
             sliderRect.anchorMin = new Vector2(0f, 1f);
             sliderRect.anchorMax = new Vector2(0f, 1f);
             sliderRect.pivot = new Vector2(0f, 1f);
-            sliderRect.anchoredPosition = new Vector2(80f, -top - 2f);
-            sliderRect.sizeDelta = new Vector2(PanelWidth - 80f - 72f, SizeRowHeight - 4f);
+            sliderRect.anchoredPosition = new Vector2(AlphaSliderLeft, -top - 2f);
+            sliderRect.sizeDelta = new Vector2(AlphaSliderWidth, SizeRowHeight - 4f);
 
             _alphaSlider.value = _alphaPercent;
             _alphaSlider.onValueChanged.AddListener(value =>
@@ -469,28 +541,29 @@ namespace Mrocks.App.UI
             _alphaValueText.rectTransform.anchorMin = new Vector2(0f, 1f);
             _alphaValueText.rectTransform.anchorMax = new Vector2(0f, 1f);
             _alphaValueText.rectTransform.pivot = new Vector2(0f, 1f);
-            _alphaValueText.rectTransform.anchoredPosition = new Vector2(PanelWidth - 68f, -top);
-            _alphaValueText.rectTransform.sizeDelta = new Vector2(56f, SizeRowHeight);
+            _alphaValueText.rectTransform.anchoredPosition = new Vector2(AlphaValueLeft, -top);
+            _alphaValueText.rectTransform.sizeDelta = new Vector2(AlphaValueWidth, SizeRowHeight);
         }
 
         /// <summary>選択中の色 × 透明度の見本。</summary>
         private void BuildPreview()
         {
             Text label = UiFactory.CreateText(
-                Body, "PreviewLabel", "見本", 16, TextAnchor.MiddleLeft, UiFactory.MutedTextColor);
+                Body, "PreviewLabel", string.Empty, 16, TextAnchor.MiddleLeft, UiFactory.MutedTextColor);
+            BindText(label, UiStringId.Palette_PreviewLabel);
             label.rectTransform.anchorMin = new Vector2(0f, 1f);
             label.rectTransform.anchorMax = new Vector2(0f, 1f);
             label.rectTransform.pivot = new Vector2(0f, 1f);
             label.rectTransform.anchoredPosition = new Vector2(12f, -PreviewTop);
-            label.rectTransform.sizeDelta = new Vector2(44f, 26f);
+            label.rectTransform.sizeDelta = new Vector2(PreviewLabelWidth, 26f);
 
             _previewSwatch = UiFactory.CreatePanel(Body, "PreviewSwatch", UiFactory.ButtonColor);
             RectTransform rect = _previewSwatch.rectTransform;
             rect.anchorMin = new Vector2(0f, 1f);
             rect.anchorMax = new Vector2(0f, 1f);
             rect.pivot = new Vector2(0f, 1f);
-            rect.anchoredPosition = new Vector2(60f, -PreviewTop);
-            rect.sizeDelta = new Vector2(PanelWidth - 60f - 12f, 26f);
+            rect.anchoredPosition = new Vector2(PreviewSwatchLeft, -PreviewTop);
+            rect.sizeDelta = new Vector2(PreviewSwatchWidth, 26f);
         }
 
         // ------------------------------------------------------------------

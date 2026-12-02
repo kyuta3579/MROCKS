@@ -21,6 +21,8 @@
 | `docs/02-data-model.md` | ブロック / ワールドのデータモデル、保存形式（JSON スキーマ・パス・移行・破損時）、グリッド座標系と原点再配置 |
 | `docs/03-interaction-and-platform.md` | 入力抽象（Ray / Poke）、UI 設計、オクルージョン（Quest / 将来機）、未保存警告、Web 調査詳細 |
 | `docs/04-implementation-plan.md` | 依存順のタスク分割、テスト戦略、`unity` CLI コマンド集 |
+| `docs/05-localization.md` | **ローカライズ**（日本語 / 英語）。言語解決の規則、文字列テーブル（70 キー）と ID 命名規則、実行時切替の反映経路、`PaletteSpec.DisplayNameJa` の扱い、保存の抽象、未訳時のフォールバック、テスト移行（2026-12-02 設計・**実装済み**） |
+| `docs/06-store-release.md` | **ストアリリース設定 / 提出チェックリスト**。`applicationId` / `companyName` / バージョン / アイコン / 権限 3 件の用途 / 署名手順 / 提出物の棚卸し（2026-12-02 設計・**実装済み**） |
 | `docs/manual.md` | **取扱説明書**（エンドユーザー向けの操作手順。実装から実測して作成） |
 
 ---
@@ -231,7 +233,7 @@
 | `MrocksRoot/HandVisualVisibility._hideHandVisuals` | **`1`**（CG の手を非表示） | `SampleScene.unity` L1309 |
 | Android グラフィックス API | Vulkan のみ（`m_APIs: 15000000i`） | `ProjectSettings.asset` L509–511 |
 | Stereo Rendering | `m_StereoRenderingPath: 2`（Single Pass Instanced / Multiview） | `ProjectSettings.asset` L48 |
-| applicationId | `com.UnityTechnologies.com.unity.template.urpblank` | `ProjectSettings.asset` L173 |
+| applicationId | **`com.mrocks.app`**（2026-12-02 変更） | `ProjectSettings.asset` L173 / `Meta Quest.asset` L266 |
 | minSdk / targetSdk | 32 / 34 | `ProjectSettings.asset` L184–185 |
 | 物理レイヤ | **8 = `MrocksBlock`、9 = `MrocksPreview`**（追加済み） | `TagManager.asset` L43–44 |
 | asmdef 数 | **7**（設計どおり） | `Assets/Mrocks/**/*.asmdef` |
@@ -241,7 +243,7 @@
 | **MRUK の同梱サンプル部屋** | `Core/Rooms/Prefabs/{Bedroom,LivingRoom,Office,LargeScale,Other}/*.prefab`（各 10 件程度） | ディレクトリ一覧 |
 | `Assets/Mrocks/Runtime/` の `.cs` | **77** | glob |
 | `Assets/Mrocks/Tests/` の `.cs` | **43**（EditMode 35 + PlayMode 5 + Fakes 3） | glob |
-| `Assets/Mrocks/Editor/` の `.cs` | **0**（asmdef のみ。未実装） | glob |
+| `Assets/Mrocks/Editor/` の `.cs` | **1**（`Art/AndroidIconApplier.cs`。アイコン割り当てメニュー） | glob |
 | `Assets/Mrocks/Resources/` のシェーダ | **4**（`MrocksBlockOccluded` / `MrocksBlockOutline` / `MrocksPreviewGlow` / `MrocksUnlit`） | glob |
 | `Sphere`（デモ残骸） | **削除済み**（シーンに存在しない） | `SampleScene.unity` の `m_Name` 一覧 |
 
@@ -274,7 +276,7 @@
 | # | 課題 | 影響 / 対応 |
 |---|---|---|
 | E1 | **macOS の Meta XR Simulator は Environment Depth を供給しない**（Windows のみ、W5）。開発機は macOS | 遮蔽の見た目は **Quest 3 実機でしか検証できない**（§5.4）。「depth が無くてもアプリが壊れない」を必須要件にした（`IOcclusionProvider.IsSupported == false` で正常系） |
-| E2 | `applicationId` がテンプレート既定のまま。**変更すると `persistentDataPath` が変わり既存セーブが読めなくなる**（W6） | リリース前に `com.mrocks.app` 等へ変更する場合は、移行措置かセーブ破棄の判断が必要。**MVP では変更しない** |
+| E2 | ~~`applicationId` がテンプレート既定のまま~~ → **解決（2026-12-02）**。`com.mrocks.app` へ変更する。`persistentDataPath` が変わり既存セーブは読めなくなるが、**ストア公開前で開発機のデータしか無いため移行措置は作らない**（`06-store-release.md` §1.4） | `06` §1 |
 | E3 | `OVRManager._trackingOriginType = 1`（FloorLevel）はシーン override で設定されている。**これは原点計算の前提** | 実装中に EyeLevel(0) へ戻さないこと。PlayMode のシーン整合性テストで固定（`01` §5.4 のチェックリスト） |
 | E4 | `RemoveHands` は「コントローラー保持中は非対応」（W3） | 触らない（`false` 固定）。PlayMode `EnvironmentDepthManager_RemoveHands_IsFalse` で固定 |
 | E5 | ~~`PointableCanvasModule` の exclusive 設定が未確認~~ | **解消（実測）:** `_exclusiveMode: 1`（`SampleScene.unity` L2373）。モジュールは 1 つだけ |

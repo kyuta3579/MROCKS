@@ -3,6 +3,7 @@ namespace Mrocks.App.UI
     using System;
     using UnityEngine;
     using UnityEngine.UI;
+    using Mrocks.App.Localization;
     using Mrocks.Core.Session;
 
     /// <summary>
@@ -99,6 +100,11 @@ namespace Mrocks.App.UI
             _primaryButton.GetComponentInChildren<Text>().text = PrimaryLabelFor(reason);
             _secondaryButton.GetComponentInChildren<Text>().text = SecondaryLabelFor(reason);
 
+            // キャンセルは理由に依らず同じ文言（設計 05 §3.4.5 の Dialog_Cancel）。
+            // ここで代入するのは、Show が「本文とボタン見出しを理由に合わせる唯一の入口」だから
+            // （BuildUi で固定すると言語切替に追随しない）。
+            _cancelButton.GetComponentInChildren<Text>().text = UiStrings.Get(UiStringId.Dialog_Cancel);
+
             // ResetOrigin と AlignYaw は「実行 / キャンセル」の 2 択。RestoreAutosave は
             // 「復元する / 復元しない」の 2 択で、どちらもユーザーの意思を必要とする。
             // Leave / Quit は 3 択。ここも網羅 switch で書く（`reason != ResetOrigin` の否定形は
@@ -139,69 +145,94 @@ namespace Mrocks.App.UI
         /// <b>既定ラベルを書かない（レビュー指摘 FIX-A）。</b><see cref="ConfirmReason"/> を
         /// 増やしたら CS8509（switch 式が全値を扱っていない）でコンパイルが止まる。
         /// 以前は既定ラベルがあり、新しい理由が黙って「保存して終了」になった。
+        /// <para>
+        /// <b>文言は <see cref="UiStrings"/> から引く（設計 05 §10.2）。</b>ここは
+        /// 「理由 → 文字列 ID」の対応表であり、<b>呼ぶたびに現在言語の文言が返る</b>。
+        /// </para>
         /// </remarks>
         public static string PrimaryLabelFor(ConfirmReason reason)
         {
-            return reason switch
+            return UiStrings.Get(reason switch
             {
-                ConfirmReason.ResetOrigin => "実行",
-                ConfirmReason.AlignYaw => "実行",
-                ConfirmReason.RestoreAutosave => "復元する",
-                ConfirmReason.QuitApplication => "保存して終了",
-                ConfirmReason.LeaveWorldEditing => "保存して終了"
-            };
+                ConfirmReason.ResetOrigin => UiStringId.Dialog_ResetOrigin_Primary,
+                ConfirmReason.AlignYaw => UiStringId.Dialog_AlignYaw_Primary,
+                ConfirmReason.RestoreAutosave => UiStringId.Dialog_RestoreAutosave_Primary,
+                ConfirmReason.QuitApplication => UiStringId.Dialog_Quit_Primary,
+                ConfirmReason.LeaveWorldEditing => UiStringId.Dialog_Leave_Primary
+            });
         }
 
         /// <summary>副ボタンの見出し（<c>ResetOrigin</c> では出さない）。</summary>
         /// <remarks>
+        /// <para>
         /// ここも既定ラベル相当（三項演算子の false 側）を書かない。
         /// 新しい理由が黙って「保存せずに終了」になるのを避ける（FIX-A）。
+        /// </para>
+        /// <para>
+        /// <b>副ボタンを出さない理由（<c>ResetOrigin</c> / <c>AlignYaw</c>）は
+        /// <see cref="UiStringId.Dialog_Cancel"/> を返す（設計 05 §3.5）。</b>
+        /// 以前は表示されない「保存せずに終了」を持っていたが、意味が通らないうえ、
+        /// キーを 2 つ無駄に消費していた。表示はされないが
+        /// <c>GetComponentInChildren&lt;Text&gt;</c> が非 null を返す前提は保つ必要がある
+        /// （<c>ConfirmDialogTests</c> が副ラベルを読む）ので、<b>空文字にはしない</b>。
+        /// </para>
         /// </remarks>
         public static string SecondaryLabelFor(ConfirmReason reason)
         {
-            return reason switch
+            return UiStrings.Get(reason switch
             {
-                ConfirmReason.RestoreAutosave => "復元しない",
-                ConfirmReason.ResetOrigin => "保存せずに終了",
-                // 副ボタンは出さない（HasSecondaryButton == false）が、網羅のため値を置く。
-                // GetComponentInChildren で取得されるので null にしない。
-                ConfirmReason.AlignYaw => "保存せずに終了",
-                ConfirmReason.QuitApplication => "保存せずに終了",
-                ConfirmReason.LeaveWorldEditing => "保存せずに終了"
-            };
+                ConfirmReason.RestoreAutosave => UiStringId.Dialog_RestoreAutosave_Secondary,
+
+                // 副ボタンを出さない 2 値。意味は「実行 / キャンセル」の 2 択なので Cancel。
+                ConfirmReason.ResetOrigin => UiStringId.Dialog_Cancel,
+                ConfirmReason.AlignYaw => UiStringId.Dialog_Cancel,
+
+                ConfirmReason.QuitApplication => UiStringId.Dialog_Quit_Secondary,
+                ConfirmReason.LeaveWorldEditing => UiStringId.Dialog_Leave_Secondary
+            });
         }
 
         /// <summary>理由ごとの文言。設計 03 §5.6 の表。</summary>
         /// <remarks>
         /// <b>既定ラベルを書かない（レビュー指摘 FIX-A）。</b>理由を増やしたら
         /// CS8509 でコンパイルが止まる（新しい確認の文言を書き忘れたまま出荷しない）。
+        /// <para>
+        /// <b>本文は <see cref="UiStrings"/> の <c>Dialog_*_Message</c>（設計 05 §3.4.5）。</b>
+        /// 改行は <c>\n</c>（<c>UiFactory.CreateText</c> は <c>supportRichText = false</c> で
+        /// <c>&lt;br&gt;</c> を使えない）。
+        /// </para>
         /// </remarks>
         public static string MessageFor(ConfirmReason reason)
         {
-            return reason switch
+            return UiStrings.Get(reason switch
             {
-                ConfirmReason.QuitApplication =>
-                    "保存していない変更があります。\n保存してから終了しますか？",
-
-                ConfirmReason.ResetOrigin =>
-                    "原点を現在位置に設定し直します。\nブロックは最大 0.25m 移動します。よろしいですか？",
+                ConfirmReason.QuitApplication => UiStringId.Dialog_Quit_Message,
+                ConfirmReason.ResetOrigin => UiStringId.Dialog_ResetOrigin_Message,
 
                 // 「セル座標は変わりません」だけだと「何も動かない」と誤解される。
                 // 実際には Origin からの距離に比例して動く（5m 先を 90° で約 7.07m）。
                 // 3 行 = 72px に収める（ConfirmDialogView のメッセージ欄の上限）。
-                ConfirmReason.AlignYaw =>
-                    "Z 軸を正面に合わせます。\n置いたブロックは回転して動きます。\n" +
-                    "元に戻すボタンはありません。",
+                ConfirmReason.AlignYaw => UiStringId.Dialog_AlignYaw_Message,
 
                 // 「保存済みを読み込むと反映できます」のような嘘を書かない。
                 // オートセーブは worlds/ とは別ファイルで、復元はこのボタンでしか起きない。
-                ConfirmReason.RestoreAutosave =>
-                    "前回の未保存の変更が自動保存されています。\n復元して編集を続けますか？\n" +
-                    "「復元しない」を選ぶと破棄されます。",
+                ConfirmReason.RestoreAutosave => UiStringId.Dialog_RestoreAutosave_Message,
 
-                ConfirmReason.LeaveWorldEditing =>
-                    "保存していない変更があります。\n保存しますか？"
-            };
+                ConfirmReason.LeaveWorldEditing => UiStringId.Dialog_Leave_Message
+            });
+        }
+
+        /// <summary>
+        /// 言語切替後の追加処理。<b>現在の理由で <see cref="Show"/> を呼び直す</b>（設計 05 §7.4）。
+        /// </summary>
+        /// <remarks>
+        /// <b><see cref="Show"/> は <c>text</c> の代入だけを行う</b>（GameObject を作らない）ので、
+        /// 表示中のダイアログでも安全に呼べる。本文とボタン見出しは<b>理由で決まる</b>ため、
+        /// <see cref="PanelView.BindText(Text, UiStringId)"/> の登録簿では追随できない。
+        /// </remarks>
+        protected override void OnApplyLanguage()
+        {
+            Show(_reason);
         }
 
         // ------------------------------------------------------------------
@@ -225,26 +256,88 @@ namespace Mrocks.App.UI
                 Body, "Message", string.Empty, 20, TextAnchor.MiddleCenter);
             PlaceTop(_message.rectTransform, 20f, 92f, 20f, 20f);
 
-            const float buttonWidth = 112f;
             const float buttonHeight = 48f;
             const float gap = 8f;
-            float totalWidth = buttonWidth * 3f + gap * 2f;
+
+            // 3 ボタンの幅は**均等にしない**（実測にもとづく）。
+            // 均等 112px（内寸 96px）では、日本語「保存せずに終了」= 126px / 英語
+            // "Discard & Exit" = 121px が 1 行に収まらず、`horizontalOverflow = Wrap` で
+            // 2 行目がボタン枠（48px）からはみ出していた。3 ボタンを均等に 126px 以上へ
+            // 広げると 3 * 142 + 16 = 442 > 400 で**パネル幅を超える**ため、
+            // 「必要な幅はラベルごとに違う」ことを座標に反映する。
+            //   primary  118 - 8 = 110 >= ja「保存して終了」108 / en "Save & Quit" 103
+            //   secondary 136 - 8 = 128 >= ja「保存せずに終了」126 / en "Discard & Exit" 121
+            //   cancel    100 - 8 =  92 >= ja「キャンセル」90
+            // 合計 370 + 間隔 16 = 386 → 左右マージン 15px ずつ（実測）。
+            float totalWidth = PrimaryButtonWidth + SecondaryButtonWidth + CancelButtonWidth + gap * 2f;
             float left = (PanelWidth - totalWidth) * 0.5f;
 
-            _primaryButton = UiFactory.CreateButton(Body, "PrimaryButton", "保存して終了", 18, UiFactory.SelectedColor);
-            PlaceBottom(_primaryButton.GetComponent<RectTransform>(), left, 24f, buttonWidth, buttonHeight);
+            _primaryButton = UiFactory.CreateButton(Body, "PrimaryButton", string.Empty, 18, UiFactory.SelectedColor);
+            PlaceBottom(_primaryButton.GetComponent<RectTransform>(), left, 24f, PrimaryButtonWidth, buttonHeight);
+            NarrowLabel(_primaryButton);
 
-            _secondaryButton = UiFactory.CreateButton(Body, "SecondaryButton", "保存せずに終了", 18);
-            PlaceBottom(_secondaryButton.GetComponent<RectTransform>(), left + buttonWidth + gap, 24f, buttonWidth, buttonHeight);
+            _secondaryButton = UiFactory.CreateButton(Body, "SecondaryButton", string.Empty, 18);
+            PlaceBottom(
+                _secondaryButton.GetComponent<RectTransform>(),
+                left + PrimaryButtonWidth + gap,
+                24f,
+                SecondaryButtonWidth,
+                buttonHeight);
+            NarrowLabel(_secondaryButton);
 
-            _cancelButton = UiFactory.CreateButton(Body, "CancelButton", "キャンセル", 18);
-            PlaceBottom(_cancelButton.GetComponent<RectTransform>(), left + (buttonWidth + gap) * 2f, 24f, buttonWidth, buttonHeight);
+            _cancelButton = UiFactory.CreateButton(Body, "CancelButton", string.Empty, 18);
+            PlaceBottom(
+                _cancelButton.GetComponent<RectTransform>(),
+                left + PrimaryButtonWidth + SecondaryButtonWidth + gap * 2f,
+                24f,
+                CancelButtonWidth,
+                buttonHeight);
+            NarrowLabel(_cancelButton);
 
             _primaryButton.onClick.AddListener(() => PrimaryRequested?.Invoke());
             _secondaryButton.onClick.AddListener(() => SecondaryRequested?.Invoke());
             _cancelButton.onClick.AddListener(() => CancelRequested?.Invoke());
 
             Show(ConfirmReason.LeaveWorldEditing);
+        }
+
+        /// <summary>主ボタンの幅（px）。内寸 = 幅 - 8（<see cref="ButtonLabelPadding"/> の左右）。</summary>
+        private const float PrimaryButtonWidth = 118f;
+
+        /// <summary>副ボタンの幅（px）。</summary>
+        private const float SecondaryButtonWidth = 136f;
+
+        /// <summary>キャンセルボタンの幅（px）。</summary>
+        private const float CancelButtonWidth = 100f;
+
+        /// <summary>
+        /// ボタン見出しの左右内側（px）。<see cref="UiFactory.CreateButton"/> の既定は 8px。
+        /// </summary>
+        /// <remarks>
+        /// <b>8 → 4 へ詰めた理由（実測）:</b> パネル幅 400px に 3 ボタン + 間隔 16px を置くと、
+        /// 左右マージン 12px を残した場合に使える幅は 376px（1 ボタン平均 120px）。
+        /// 既定の内側 8px では内寸 104px となり、日本語「保存せずに終了」126px /
+        /// 英語 "Discard &amp; Exit" 121px が<b>折り返す</b>。左右 4px に詰めて
+        /// 幅 136px の副ボタンで内寸 128px を確保する。
+        /// <b><see cref="UiFactory"/> は変更していない</b>（他のボタンへの影響 0。言語ボタンと同じ流儀 = 設計 05 §15.2 逸脱 E11）。
+        /// </remarks>
+        private const float ButtonLabelPadding = 4f;
+
+        /// <summary>
+        /// ボタン見出しの左右内側を <see cref="ButtonLabelPadding"/> に詰める。
+        /// </summary>
+        /// <remarks>
+        /// 上下は <see cref="UiFactory.CreateButton"/> の既定（2px）のまま。
+        /// 1 か所（<c>BuildUi</c>）から 3 ボタンすべてに適用する。
+        /// </remarks>
+        private static void NarrowLabel(Button button)
+        {
+            Text label = button.GetComponentInChildren<Text>();
+            if (label == null) return;
+
+            RectTransform rect = label.rectTransform;
+            rect.offsetMin = new Vector2(ButtonLabelPadding, 2f);
+            rect.offsetMax = new Vector2(-ButtonLabelPadding, -2f);
         }
 
         /// <summary>パネル下端から <paramref name="bottom"/> px 上に、左から <paramref name="left"/> px の位置で置く。</summary>

@@ -16,11 +16,11 @@ MR アプリ。現実空間に指定サイズの直方体ブロックを置く�
 - `Assets/MRTemplateAssets/` などを前提にした記憶・古い記事を信用しない。実ディレクトリを見る。
 - 自作 C# は `Assets/TutorialInfo/`（テンプレート同梱の Readme）と **`Assets/Mrocks/`（実装本体）**。**ゲームロジックは実装済み**（下記「実装の現状」）。
 
-## 実装の現状（2026-11-30 時点）
+## 実装の現状（2026-12-02 時点）
 - **実装済み**。実機（Meta Quest 3）で動作確認済み。
-- `Assets/Mrocks/Runtime/` … 実装本体 **77** ファイル。エントリポイントは `App/Bootstrap/AppRoot.cs`。
-- `Assets/Mrocks/Tests/` … **43** ファイル（EditMode 477 件 / PlayMode 27 件）。
-- `Assets/Mrocks/Editor/` … **0** ファイル（asmdef のみ。検証メニューは未実装）。
+- `Assets/Mrocks/Runtime/` … 実装本体 **104** ファイル。エントリポイントは `App/Bootstrap/AppRoot.cs`。
+- `Assets/Mrocks/Tests/` … **69** ファイル（EditMode 62 / PlayMode 7。EditMode **835** 件 / PlayMode 40 件）。
+- `Assets/Mrocks/Editor/` … アイコン割り当てメニュー（`Art/AndroidIconApplier.cs`。T4 で追加）。
 - `Assets/Mrocks/Resources/` … 自前シェーダ **4** 本。
 - asmdef は **7** 本（Core / Platform.Abstractions / Platform.Quest / App / Editor / Tests.EditMode / Tests.PlayMode）。
 
@@ -39,9 +39,10 @@ MR アプリ。現実空間に指定サイズの直方体ブロックを置く�
 ## ビルド設定（実測値）
 - Android / **minSdk 32** / targetSdk 34 / IL2CPP / ARM64 のみ / GameActivity（`androidApplicationEntry: 2`）/ 新 Input System（`activeInputHandler: 1`）/ URP 17.6.0
 - 配布形式は APK、Split Application Binary = OFF。**Play Asset Delivery は未使用**。
-- applicationId は未変更の `com.UnityTechnologies.com.unity.template.urpblank`。
+- applicationId は **`com.mrocks.app`**（2026-12-02 に変更）。`companyName: Mrocks` / `bundleVersion: 1.0.0` / `versionCode: 1`。
 - ビルドプロファイル: `Assets/Settings/Build Profiles/Meta Quest.asset`。`--profile-name "Meta Quest"` で指定。
 - `Assets/Plugins/Android/AndroidManifest.xml` は Meta XR SDK が生成・管理。手で書き換えない。
+- **`Assets/Plugins/Android/AndroidManifest.xml` は SDK 生成物だが、未使用権限の削除だけは `tools:node="remove"` を追記してよい**（Meta 公式の Manifest override 手順）。理由と経緯は `findings.md` §10。
 
 ## パッケージ構成（取り違えやすい）
 - manifest に**直接**あるのは: `com.meta.xr.sdk.all` 209 / `com.unity.xr.openxr` / `com.unity.xr.meta-openxr` 2.7 / `com.unity.xr.management` / URP / Input System / uGUI / pipeline / collab-proxy / `com.unity.ai.assistant` / `com.unity.ai.inference` / `com.unity.ide.rider` / `com.unity.ide.visualstudio`。
@@ -76,11 +77,23 @@ MR アプリ。現実空間に指定サイズの直方体ブロックを置く�
 - 配置グリッド 0.5m。原点はユーザーの立つ床位置。原点再設定時は既存ブロックも再配置。
 - 未保存で終了/モード離脱しようとしたら警告する。
 
+## ローカライズ（実装済み・2026-12-02）
+- **日本語（`ja`）/ 英語（`en`）の 2 言語**。文字列は `Assets/Mrocks/Runtime/App/Localization/` の
+  `UiStringTable`（**70 キー**、`ja`/`en` を行で並べる）が唯一の正典。**UI にリテラルを書かない。**
+- 引くのは `UiStrings.Get(UiStringId)` / `UiStrings.Format(...)` / `UiStrings.GetColorName(color)`。
+  未訳は英語へフォールバックし、キー名や空文字は返さない。
+- 起動時の言語は **保存値 > 端末言語（`Application.systemLanguage`）> 英語**。
+  スタートパネル右上の「日本語」/「English」で切替（`UiLanguageService` が保存）。
+- 実行時切替は **`PanelView.BindText` + `ApplyLanguage()`**。`BuildUi` を再実行しない
+  （再実行すると GameObject が二重になる）。反映は `AppRoot.ApplyLanguageToPanels()` が全パネルへ配信。
+- `MROCKS.Core` に表示文言を置かない（色名は `PaletteSpec.DisplayNameJa` を削除し `UiStrings` へ移設）。
+- 設計は `docs/05-localization.md`（逸脱記録は §13〜§15）。**ログ・例外・Tooltip は翻訳対象外。**
+
 ## サブエージェント
 `.opencode/agents/` に `design`（設計のみ、`docs/` へ出力）/ `implementation` / `test` / `debug`。設計→実装→テスト、不具合は `debug`。
 
 ## 運用上の注意
-- テストは EditMode **477** / PlayMode **27**、asmdef は `Assets/Mrocks/Tests/` 配下に **2** 本（`MROCKS.Tests.EditMode` / `MROCKS.Tests.PlayMode`）。
+- テストは EditMode **835** / PlayMode **40**、asmdef は `Assets/Mrocks/Tests/` 配下に **2** 本（`MROCKS.Tests.EditMode` / `MROCKS.Tests.PlayMode`）。
   件数は `unity command test list` で確認する（`grep -c "[Test]"` は `[TestCase]` の分だけ少なく出る。実測 462 に対し実件数 477）。
 - ドキュメントや記憶より実設定を信じる。迷ったら `build get_settings` / `settings.player get`。
 - `Assets/Resources/MetaXRAcoustic*.asset` などの SDK 自動生成アセットが未追跡で出る。中身を理解せず消さない。

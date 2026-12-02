@@ -5,6 +5,7 @@ namespace Mrocks.Tests.EditMode
     using NUnit.Framework;
     using UnityEngine;
     using UnityEngine.TestTools;
+    using Mrocks.App.Localization;
     using Mrocks.App.UI;
     using Mrocks.Core.Model;
     using Mrocks.Core.Session;
@@ -41,6 +42,9 @@ namespace Mrocks.Tests.EditMode
         [SetUp]
         public void SetUp()
         {
+            // 端末言語で結果が変わらないよう英語へ固定する（設計 05 §9.2）。
+            UiStrings.Language = UiLanguage.En;
+
             _root = Path.Combine(
                 Path.GetTempPath(), "MROCKS-autosave-" + System.Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_root);
@@ -56,6 +60,7 @@ namespace Mrocks.Tests.EditMode
         public void TearDown()
         {
             if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
+            UiStrings.Language = UiLanguage.En;
         }
 
         private WorldData MakeWorld(string id, params Int3[] cells)
@@ -301,8 +306,8 @@ namespace Mrocks.Tests.EditMode
         {
             string message = ConfirmDialogView.MessageFor(ConfirmReason.RestoreAutosave);
 
+            Assert.AreEqual(UiStrings.Get(UiStringId.Dialog_RestoreAutosave_Message), message);
             StringAssert.DoesNotContain("読み込むと反映", message);
-            StringAssert.Contains("復元", message);
         }
     }
 }

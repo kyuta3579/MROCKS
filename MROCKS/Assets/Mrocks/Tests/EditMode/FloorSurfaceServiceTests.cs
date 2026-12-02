@@ -3,6 +3,7 @@ namespace Mrocks.Tests.EditMode
     using System.Collections.Generic;
     using NUnit.Framework;
     using UnityEngine;
+    using Mrocks.App.Localization;
     using Mrocks.App.UI;
     using Mrocks.App.World;
     using Mrocks.Core.Grid;
@@ -42,6 +43,9 @@ namespace Mrocks.Tests.EditMode
         [SetUp]
         public void SetUp()
         {
+            // 端末言語で結果が変わらないよう英語へ固定する（設計 05 §9.2）。
+            UiStrings.Language = UiLanguage.En;
+
             _root = new GameObject("FloorSurfaceServiceTest");
             _sut = _root.AddComponent<FloorSurfaceService>();
             _provider = new FakeFloorSurfaceProvider();
@@ -57,6 +61,7 @@ namespace Mrocks.Tests.EditMode
         public void TearDown()
         {
             if (_root != null) Object.DestroyImmediate(_root);
+            UiStrings.Language = UiLanguage.En;
         }
 
         // ------------------------------------------------------------------
@@ -317,17 +322,23 @@ namespace Mrocks.Tests.EditMode
                 FloorStatusLabel.Describe(FloorSurfaceStatus.Detected, FloorSurfaceStatus.Detected));
         }
 
-        /// <summary><b>フォールバック / 非対応は文言を返し、±10m で置けることを伝える。</b></summary>
+        /// <summary><b>フォールバック / 非対応は文言を返し、両者を区別できる。</b></summary>
+        /// <remarks>
+        /// 日本語の部分一致ではなく <b>ID の一致</b>で固定する（設計 05 §9.3）。
+        /// 文言の一部を assert すると、ja / en のどちらかを直すたびにテストが壊れる。
+        /// </remarks>
         [Test]
         public void Label_FallbackAndUnavailable_TellTheRange()
         {
-            StringAssert.Contains("床が未検出", FloorStatusLabel.FallbackText);
-            StringAssert.Contains("±10m", FloorStatusLabel.FallbackText);
+            string fallback = FloorStatusLabel.FallbackText;
+            string unavailable = FloorStatusLabel.UnavailableText;
 
-            StringAssert.Contains("使えません", FloorStatusLabel.UnavailableText);
-            StringAssert.Contains("±10m", FloorStatusLabel.UnavailableText);
+            Assert.AreEqual(UiStrings.Get(UiStringId.Floor_Fallback), fallback);
+            Assert.AreEqual(UiStrings.Get(UiStringId.Floor_Unavailable), unavailable);
 
-            Assert.AreNotEqual(FloorStatusLabel.FallbackText, FloorStatusLabel.UnavailableText,
+            Assert.IsFalse(string.IsNullOrEmpty(fallback), "床が未検出の案内が空");
+            Assert.IsFalse(string.IsNullOrEmpty(unavailable), "検出不可の案内が空");
+            Assert.AreNotEqual(fallback, unavailable,
                 "「待てば検出できる」と「この端末では無理」を同じ文言にしない");
         }
 
@@ -344,18 +355,33 @@ namespace Mrocks.Tests.EditMode
                 FloorStatusLabel.Describe(FloorSurfaceStatus.Detected, FloorSurfaceStatus.Unavailable));
         }
 
-        /// <summary><b>文言の ±10m が定数と一致する</b>（仕様値を文言へ写して食い違わせない）。</summary>
+        /// <summary><b>文言の数値が定数と一致する</b>（仕様値を文言へ写して食い違わせない）。</summary>
         /// <remarks>
+        /// <para>
         /// フォールバック床の半径は <see cref="FloorRegion.FallbackHalfSizeMeters"/> が正典。
         /// 文言だけ別の数字を書くと、範囲を変えたときに UI が嘘をつく。
+        /// </para>
+        /// <para>
+        /// <b>言語非依存にする（設計 05 §9.3）。</b>「±10m」という表記は言語ごとに変わる
+        /// （en は <c>±10 m</c> と空白が入る）ので、<b>数値の芯だけ</b>を両言語で確認する。
+        /// </para>
         /// </remarks>
         [Test]
         public void Label_RangeMatchesFallbackConstant()
         {
-            string expected = $"±{FloorRegion.FallbackHalfSizeMeters:0.#}m";
+            string radius = FloorRegion.FallbackHalfSizeMeters.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
 
-            StringAssert.Contains(expected, FloorStatusLabel.FallbackText);
-            StringAssert.Contains(expected, FloorStatusLabel.UnavailableText);
+            foreach (UiStringId id in new[] { UiStringId.Floor_Fallback, UiStringId.Floor_Unavailable })
+            {
+                StringAssert.Contains(
+                    radius,
+                    UiStrings.Get(UiLanguage.Ja, id),
+                    $"ja の {id} に範囲の数値が無い");
+                StringAssert.Contains(
+                    radius,
+                    UiStrings.Get(UiLanguage.En, id),
+                    $"en の {id} に範囲の数値が無い");
+            }
         }
 
         // ------------------------------------------------------------------

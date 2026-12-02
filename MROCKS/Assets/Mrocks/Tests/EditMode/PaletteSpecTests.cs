@@ -14,6 +14,11 @@ namespace Mrocks.Tests.EditMode
     /// <see cref="BlockSpecTests.ColorCount_Matches_Enum_Length"/> は色数しか見ないため、
     /// hex の打ち間違いが <see cref="Color.magenta"/> フォールバックに化けて無音で通る。
     /// ここでは「パース成功」「フォールバックしていない」「9 色が互いに異なる」を固定する。
+    /// <para>
+    /// <b>色名（<c>DisplayNameJa</c>）の検証はここから消えた。</b>表示名はローカライズ対象の
+    /// UI 文言として <c>UiStringTable</c>（<c>Palette_Color_*</c>）へ移した（設計 05 §5）。
+    /// 非空・非重複の検証は <c>UiStringTableTests</c> が担う。
+    /// </para>
     /// </remarks>
     [TestFixture]
     [Category("Spec")]
@@ -79,22 +84,6 @@ namespace Mrocks.Tests.EditMode
 
             Assert.AreEqual(BlockSpec.ColorCount, hexes.Count, "distinct な hex は 9 色");
             Assert.AreEqual(BlockSpec.ColorCount, rgbs.Count, "distinct な色は 9 色");
-        }
-
-        /// <summary>日本語の表示名が 9 色ぶん揃っていて空でない。</summary>
-        [Test]
-        public void AllColors_HaveJapaneseDisplayName()
-        {
-            var names = new HashSet<string>(StringComparer.Ordinal);
-
-            foreach (var color in AllColors())
-            {
-                string name = PaletteSpec.DisplayNameJa(color);
-                Assert.IsFalse(string.IsNullOrEmpty(name), $"{color}: 表示名が空");
-                Assert.IsTrue(names.Add(name), $"{color}: 表示名 '{name}' が重複している");
-            }
-
-            Assert.AreEqual(BlockSpec.ColorCount, names.Count);
         }
 
         /// <summary>不透明度 0% は完全透明、100% は不透明。範囲外はクランプ。</summary>

@@ -1,5 +1,6 @@
 namespace Mrocks.App.UI
 {
+    using Mrocks.App.Localization;
     using Mrocks.Platform;
 
     /// <summary>
@@ -21,11 +22,16 @@ namespace Mrocks.App.UI
     /// <b><see cref="FloorSurfaceStatus.Detected"/> は空文字</b>（何も出さない）。検出できたことは
     /// グリッドが床の形になること自体で分かるので、トーストを出すと起動のたびに邪魔になる。
     /// </para>
+    /// <para>
+    /// <b>文言は <see cref="UiStrings"/> から引く門番（facade）。</b>設計 05 §9.4 のとおり
+    /// <c>const string</c> を <c>public static string</c> プロパティへ変えた。呼び出し側は無変更で、
+    /// <b>呼ぶたびに現在言語の文言が返る</b>。
+    /// </para>
     /// </remarks>
     public static class FloorStatusLabel
     {
         /// <summary>検出できなかったとき（足下平面で動く）の文言。</summary>
-        public const string FallbackText = "床が未検出です。足下（±10m）に配置できます。";
+        public static string FallbackText => UiStrings.Get(UiStringId.Floor_Fallback);
 
         /// <summary>この環境で床検出そのものが使えないときの文言。</summary>
         /// <remarks>
@@ -33,14 +39,14 @@ namespace Mrocks.App.UI
         /// 「この端末では検出できない」は、ユーザーが次に取る行動が違う（待つ / 諦める）。
         /// ただしどちらも足下平面で配置できるので、そこは同じ文言で伝える。
         /// </remarks>
-        public const string UnavailableText = "この環境では床の検出が使えません。足下（±10m）に配置できます。";
+        public static string UnavailableText => UiStrings.Get(UiStringId.Floor_Unavailable);
 
         /// <summary>フォールバックから検出へ復帰したときの文言。</summary>
         /// <remarks>
         /// <b>復帰だけ知らせる理由:</b>グリッドが急に床の形へ変わるので、
         /// 「なぜ形が変わったか」を 1 回だけ説明する価値がある（毎回は出さない）。
         /// </remarks>
-        public const string DetectedText = "床を検出しました。";
+        public static string DetectedText => UiStrings.Get(UiStringId.Floor_Detected);
 
         /// <summary>
         /// 状態の文言。<b>空文字なら何も出さない。</b>

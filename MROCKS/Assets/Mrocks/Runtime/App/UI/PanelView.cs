@@ -1,5 +1,8 @@
 namespace Mrocks.App.UI
 {
+    using System;
+    using System.Collections.Generic;
+    using Mrocks.App.Localization;
     using UnityEngine;
     using UnityEngine.UI;
 
@@ -66,6 +69,26 @@ namespace Mrocks.App.UI
         private RectTransform _body;
         private bool _prepared;
         private bool _built;
+
+        /// <summary>
+        /// ローカライズ対象の <see cref="Text"/> と、その文言を解決する関数の登録簿。設計 05 §7.2。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b><c>BuildUi</c> を再実行しないための登録簿。</b>組み立ては 1 回だけ
+        /// （<see cref="EnsureBuilt"/> の <see cref="_built"/> ガード）で行い、言語が変わったら
+        /// <see cref="ApplyLanguage"/> が<b>ここに並んだ <see cref="Text"/> の <c>text</c> を書き換えるだけ</b>
+        /// で済ませる。作り直すと <c>UiFactory.Create*</c> が GameObject を二重に作り、
+        /// ボタンが二重に反応し、古い <see cref="Text"/> 参照がリークする。
+        /// </para>
+        /// <para>
+        /// <b>関数を持つ理由:</b>一覧の行や数値を含む文言は ID だけでは決まらない
+        /// （<see cref="UiStringId.Startup_RowSummary"/> を <c>Format</c> した結果など）。
+        /// 呼び出し時点の値で引き直せるよう <see cref="Func{TResult}"/> を保持する。
+        /// </para>
+        /// </remarks>
+        private readonly List<LocalizedText> _localizedTexts = new List<LocalizedText>();
+
 
         /// <summary>パネルの <c>CanvasRoot</c>（ワールド空間 Canvas）。</summary>
         protected RectTransform CanvasRoot
@@ -173,6 +196,105 @@ namespace Mrocks.App.UI
         {
             if (!_prepared) PrepareCanvas();
             return _canvasRoot != null ? _canvasRoot.sizeDelta : Vector2.zero;
+        }
+
+        // ------------------------------------------------------------------
+        // ローカライズ（設計 05 §7.2）
+        // ------------------------------------------------------------------
+
+        /// <summary>
+        /// この <see cref="Text"/> の文言を文字列 ID で解決する（設計 05 §7.2）。
+        /// </summary>
+        /// <remarks>
+        /// <b><see cref="BuildUi"/> の中だけで呼ぶ。</b>登録簿は組み立て時に埋まり、
+        /// <see cref="ApplyLanguage"/> がそれを引き直す。呼ぶたびに即座に <c>text</c> も書くので、
+        /// 初回表示は現在言語で出る。
+        /// </remarks>
+        protected void BindText(Text target, UiStringId id)
+        {
+            if (target == null) return;
+
+            BindText(target, () => UiStrings.Get(id));
+        }
+
+        /// <summary>
+        /// この <see cref="Text"/> の文言を関数で解決する（数値や一覧行など、ID だけでは決まらない場合）。
+        /// </summary>
+        /// <remarks>
+        /// <b>関数は呼び出し時点で評価する。</b>値を焼き込むと、<see cref="ApplyLanguage"/> が
+        /// 変わらない文言を書き戻してしまう（例: 「ブロック 12 個」の 12）。
+        /// </remarks>
+        protected void BindText(Text target, Func<string> resolve)
+        {
+            if (target == null || resolve == null) return;
+
+            _localizedTexts.Add(new LocalizedText(target, resolve));
+            target.text = resolve() ?? string.Empty;
+        }
+
+        /// <summary>
+        /// 登録済みの <see cref="Text"/> を現在言語で引き直す。<b>GameObject を作らない。</b>
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b><c>BuildUi</c> を呼ばない。</b>設計 05 §7.1 のとおり、再実行すると
+        /// <see cref="UiFactory.CreateText"/> などが GameObject を二重に作り、ボタンが二重に反応する。
+        /// ここで行うのは <c>text</c> の代入だけ。
+        /// </para>
+        /// <para>
+        /// <b>未構築なら何もしない。</b><see cref="EnsureBuilt"/> を<b>呼ばない</b>のは、
+        /// 「<see cref="ApplyLanguage"/> は GameObject を作らない」という不変条件を
+        /// <b>例外なく</b>成り立たせるため。未構築のパネルは次の <c>BuildUi</c> が
+        /// <see cref="UiStrings"/> の現在値を読んで組むので、取りこぼしにならない。
+        /// </para>
+        /// <para>
+        /// <b>破棄済みの <see cref="Text"/> をスキップする。</b>一覧の行は
+        /// <see cref="StartupPanelView"/> が作り直すので、登録簿に残った古い参照は
+        /// Unity の null 比較で弾く（<c>== null</c> が破棄済みを真にする）。
+        /// </para>
+        /// </remarks>
+        public void ApplyLanguage()
+        {
+            if (!_built) return;
+
+            for (int i = 0; i < _localizedTexts.Count; i++)
+            {
+                LocalizedText entry = _localizedTexts[i];
+                if (entry.Target == null) continue;
+
+                entry.Target.text = entry.Resolve() ?? string.Empty;
+            }
+
+            OnApplyLanguage();
+        }
+
+        /// <summary>
+        /// 派生 View の追加処理（一覧の作り直しなど）。既定は何もしない。設計 05 §7.4。
+        /// </summary>
+        /// <remarks>
+        /// <b>登録簿で足りない箇所だけを上書きする。</b>一覧の行（<c>Startup_RowSummary</c>）は
+        /// 行ごとに作り直す実装なので、文言の差し替えでは追随できない。
+        /// <see cref="ConfirmDialogView"/> は本文とボタン見出しが理由で変わるので
+        /// <c>Show</c> を呼び直す。どちらも <b>GameObject を増やさない</b>範囲で行う。
+        /// </remarks>
+        protected virtual void OnApplyLanguage()
+        {
+        }
+
+        /// <summary>登録簿の 1 行（<see cref="Text"/> と解決関数）。</summary>
+        private readonly struct LocalizedText
+        {
+            public LocalizedText(Text target, Func<string> resolve)
+            {
+                Target = target;
+                Resolve = resolve;
+            }
+
+            /// <summary>書き換える対象。</summary>
+            public Text Target { get; }
+
+            /// <summary>現在言語での文言を返す関数。</summary>
+            public Func<string> Resolve { get; }
         }
 
         // ------------------------------------------------------------------

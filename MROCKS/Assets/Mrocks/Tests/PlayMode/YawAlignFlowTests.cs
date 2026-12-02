@@ -6,6 +6,7 @@ namespace Mrocks.Tests.PlayMode
     using UnityEngine.SceneManagement;
     using UnityEngine.TestTools;
     using Mrocks.App.Bootstrap;
+    using Mrocks.App.Localization;
     using Mrocks.App.UI;
     using Mrocks.Core.Grid;
     using Mrocks.Core.Model;
@@ -184,7 +185,7 @@ namespace Mrocks.Tests.PlayMode
                 var dialog = Object.FindAnyObjectByType<ConfirmDialogView>(FindObjectsInactive.Include);
                 Assert.That(dialog, Is.Not.Null);
                 Assert.That(dialog.Reason, Is.EqualTo(ConfirmReason.AlignYaw));
-                Assert.That(dialog.PrimaryLabel, Is.EqualTo("実行"));
+                Assert.That(dialog.PrimaryLabel, Is.EqualTo(UiStrings.Get(UiStringId.Dialog_AlignYaw_Primary)));
                 Assert.That(dialog.IsSecondaryVisible, Is.False, "「実行 / キャンセル」の 2 択");
 
                 dialog.InvokePrimary();
