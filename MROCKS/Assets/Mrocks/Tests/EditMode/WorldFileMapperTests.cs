@@ -258,6 +258,27 @@ namespace Mrocks.Tests.EditMode
             Assert.AreEqual(-1250, back.z);
         }
 
+        /// <summary>
+        /// <b>D31（Phase 23）:</b> <c>ToMillimeters</c> は <c>y</c> も mm 整数として書く。
+        /// </summary>
+        /// <remarks>
+        /// <b>なぜ固定するか:</b> <see cref="GridFrame"/>.Origin.y が「検出した床の高さ」になったので、
+        /// ここで y を落とすと保存 → 読込で床の高さが消え、ブロックが沈む / 浮く
+        /// （<c>findings.md</c> §30 の再発）。<c>x</c> / <c>z</c> だけのテストでは検出できない。
+        /// </remarks>
+        [Test]
+        public void ToMillimeters_PreservesY()
+        {
+            var mm = WorldFileMapper.ToMillimeters(new Vector3(0f, -0.18f, 0f));
+            Assert.AreEqual(0, mm.x);
+            Assert.AreEqual(-180, mm.y, "y も mm 整数で保存する（-0.18m → -180mm）");
+            Assert.AreEqual(0, mm.z);
+
+            // 往復しても同じ値（読み込みで床の高さが戻る）。
+            var back = WorldFileMapper.FromMillimeters(mm);
+            Assert.AreEqual(-0.18f, back.y, 1e-6f);
+        }
+
         [Test]
         public void ColorToName_RejectsUndefined()
         {

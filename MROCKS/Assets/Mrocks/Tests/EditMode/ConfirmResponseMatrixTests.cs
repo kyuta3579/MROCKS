@@ -43,7 +43,8 @@ namespace Mrocks.Tests.EditMode
             ConfirmReason.LeaveWorldEditing,
             ConfirmReason.QuitApplication,
             ConfirmReason.ResetOrigin,
-            ConfirmReason.RestoreAutosave
+            ConfirmReason.RestoreAutosave,
+            ConfirmReason.AlignYaw
         };
 
         /// <summary>全 <see cref="ConfirmButton"/>。</summary>
@@ -69,13 +70,13 @@ namespace Mrocks.Tests.EditMode
         [Test]
         public void EnumCounts_MatchTheExpectedTable()
         {
-            Assert.AreEqual(4, Enum.GetValues(typeof(ConfirmReason)).Length,
+            Assert.AreEqual(5, Enum.GetValues(typeof(ConfirmReason)).Length,
                 "ConfirmReason が増えました。ConfirmResponsePlanner.Resolve / ConfirmDialogView の" +
                 "文言・ボタン構成・この表へ追加してください。");
 
             Assert.AreEqual(3, Enum.GetValues(typeof(ConfirmButton)).Length);
 
-            Assert.AreEqual(7, Enum.GetValues(typeof(ConfirmDecisionKind)).Length,
+            Assert.AreEqual(8, Enum.GetValues(typeof(ConfirmDecisionKind)).Length,
                 "ConfirmDecisionKind が増えました。ConfirmDecisionApplier.Execute へ追加してください。");
         }
 
@@ -104,6 +105,13 @@ namespace Mrocks.Tests.EditMode
                 {
                     ConfirmDecisionKind.ApproveResetOrigin,
                     // 副ボタンは出さないが、出ても承認しない。
+                    ConfirmDecisionKind.None,
+                    ConfirmDecisionKind.Cancel
+                },
+                [ConfirmReason.AlignYaw] = new[]
+                {
+                    ConfirmDecisionKind.ApproveAlignYaw,
+                    // 副ボタンは出さないが、出ても承認しない（不変条件 I57）。
                     ConfirmDecisionKind.None,
                     ConfirmDecisionKind.Cancel
                 },
@@ -149,17 +157,22 @@ namespace Mrocks.Tests.EditMode
         }
 
         /// <summary>
-        /// <b><see cref="ConfirmReason.ResetOrigin"/> / <see cref="ConfirmReason.RestoreAutosave"/> は
-        /// 保存 / 破棄に落ちない。</b>
+        /// <b><see cref="ConfirmReason.ResetOrigin"/> / <see cref="ConfirmReason.RestoreAutosave"/> /
+        /// <see cref="ConfirmReason.AlignYaw"/> は保存 / 破棄に落ちない。</b>
         /// </summary>
         /// <remarks>
-        /// どちらも「保存」の概念が無い。ここが <c>SaveAndContinue</c> になった瞬間、
+        /// どれも「保存」の概念が無い。ここが <c>SaveAndContinue</c> になった瞬間、
         /// 状態機械が <c>Warn</c> を出して無視し、ダイアログが開いたまま固まる（B-1 そのもの）。
         /// </remarks>
         [Test]
         public void Planner_NonSaveReasons_NeverUseSaveOrDiscard()
         {
-            var nonSaveReasons = new[] { ConfirmReason.ResetOrigin, ConfirmReason.RestoreAutosave };
+            var nonSaveReasons = new[]
+            {
+                ConfirmReason.ResetOrigin,
+                ConfirmReason.RestoreAutosave,
+                ConfirmReason.AlignYaw
+            };
 
             foreach (ConfirmReason reason in nonSaveReasons)
             {
@@ -291,6 +304,7 @@ namespace Mrocks.Tests.EditMode
                     {
                         machine.RequestNewWorld();
                         if (reason == ConfirmReason.ResetOrigin) machine.RequestResetOrigin();
+                        else if (reason == ConfirmReason.AlignYaw) machine.RequestAlignYaw();
                         else if (reason == ConfirmReason.LeaveWorldEditing) machine.RequestLeaveWorld(isDirty: true);
                         else if (reason == ConfirmReason.QuitApplication) machine.RequestQuit(isDirty: true);
                     }

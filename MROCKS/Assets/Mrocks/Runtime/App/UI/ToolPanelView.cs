@@ -7,16 +7,18 @@ namespace Mrocks.App.UI
     using UnityEngine.UI;
 
     /// <summary>
-    /// 編集モードのツールパネル（グリッド表示 / 遮蔽モード / 原点再設定 / 保存 / 離脱 / 終了）。設計 03 §3.4。
+    /// 編集モードのツールパネル（グリッド表示 / 遮蔽モード / 原点再設定 / Z 軸を正面に / 保存 / 離脱 / 終了）。
+    /// 設計 03 §3.4。
     /// </summary>
     /// <remarks>
-    /// <para>構成（設計 03 §3.4 + 遮蔽モードのメニュー切り替え）:</para>
+    /// <para>構成（設計 03 §3.4 + 遮蔽モードのメニュー切り替え + Phase 24 の軸合わせ）:</para>
     /// <code>
     /// 480x520 px
     /// ├── "グリッド表示"      [Toggle] → グリッド線の ON/OFF
     /// ├── "遮蔽: ソフト"      [Toggle] ┐ 2 択（ToggleGroup ではない。押下で明示的に切り替える）
     /// ├── "遮蔽: ハード"      [Toggle] ┘ → OcclusionModeChanged
     /// ├── "原点を再設定"      [Button] → 確認ダイアログ経由（破壊的）
+    /// ├── "Z 軸を正面に"      [Button] → 確認ダイアログ経由（空ワールドなら即適用）★Phase 24
     /// ├── "保存"              [Button]
     /// ├── "編集モードを終了"  [Button]
     /// └── "終了"              [Button]
@@ -29,6 +31,10 @@ namespace Mrocks.App.UI
     /// <b>「原点を再設定」は破壊的なので必ず確認を挟む</b>（設計 03 §3.4）。そのためこの View は
     /// <see cref="OriginResetRequested"/> を投げるだけで、実際の再配置は <c>AppRoot</c> が
     /// <see cref="Mrocks.Core.Grid.GridRebase.RebaseWorld"/> で行う。
+    /// </para>
+    /// <para>
+    /// <b>「Z 軸を正面に」も確認を挟むが、View はブロック数を知らない</b>（設計 02 §2.5.8）。
+    /// 空ワールドなら確認しない判断は <c>AppRoot</c> が行う。
     /// </para>
     /// </remarks>
     [DisallowMultipleComponent]
@@ -55,6 +61,16 @@ namespace Mrocks.App.UI
 
         /// <summary>「原点を再設定」が押された。</summary>
         public event Action OriginResetRequested;
+
+        /// <summary>
+        /// 「Z 軸を正面に」が押された。<b>確認は呼び出し側（AppRoot）が挟む</b>。
+        /// </summary>
+        /// <remarks>
+        /// <b>View はブロック数を知らない。</b>「空ワールドなら確認しない」判断は
+        /// <c>AppRoot</c>（<c>_session.World.BlockCount</c> を持つ）が行う。
+        /// <see cref="OriginResetRequested"/> と同じ流儀（View は要求だけ投げる）。
+        /// </remarks>
+        public event Action YawAlignRequested;
 
         /// <summary>「保存」が押された。</summary>
         public event Action SaveRequested;
@@ -204,7 +220,8 @@ namespace Mrocks.App.UI
             top += buttonHeight + gap;
 
             // 遮蔽モード（SOFT / HARD）の 2 択。グリッド表示の直下に置く。
-            // 以降のボタンはこのぶん下へずれるが、パネル高 520px に収まる（終了ボタン下 396px）。
+            // 以降のボタンはこのぶん下へずれるが、パネル高 520px に収まる（Phase 24 の軸合わせ込みで
+            // 終了ボタン下端 464px / 余裕 56px。設計 03 §3.4 の表）。
             const float occlusionHeight = 40f;
             RectTransform occlusionRow = UiFactory.CreateRect(Body, "OcclusionRow");
             PlaceTop(occlusionRow, top, occlusionHeight, 24f, 24f);
@@ -215,6 +232,14 @@ namespace Mrocks.App.UI
             Button reset = UiFactory.CreateButton(Body, "ResetOriginButton", "原点を再設定", 20);
             PlaceTop(reset.GetComponent<RectTransform>(), top, buttonHeight, 24f, 24f);
             reset.onClick.AddListener(() => OriginResetRequested?.Invoke());
+
+            top += buttonHeight + gap;
+
+            // ★Phase 24: Z 軸を正面に（「原点を再設定」の直後 = 同じ「座標系を操作する」機能の隣）。
+            // 既存ボタンの相対順序（原点 → 保存 → 離脱 → 終了）は変えない。
+            Button yawAlign = UiFactory.CreateButton(Body, "YawAlignButton", "Z 軸を正面に", 20);
+            PlaceTop(yawAlign.GetComponent<RectTransform>(), top, buttonHeight, 24f, 24f);
+            yawAlign.onClick.AddListener(() => YawAlignRequested?.Invoke());
 
             top += buttonHeight + gap;
 

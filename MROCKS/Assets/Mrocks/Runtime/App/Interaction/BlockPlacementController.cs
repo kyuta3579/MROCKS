@@ -1,6 +1,7 @@
 namespace Mrocks.App.Interaction
 {
     using UnityEngine;
+    using Mrocks.App.UI;
     using Mrocks.App.World;
     using Mrocks.Core.Contracts;
     using Mrocks.Core.Grid;
@@ -51,6 +52,12 @@ namespace Mrocks.App.Interaction
 
         [SerializeField, Tooltip("ワールドの描画。未設定ならシーン内から探す")]
         private WorldRenderer _worldRenderer;
+
+        [SerializeField, Tooltip("床の配信役（配置可否の判定に使う）。未設定ならシーン内から探す")]
+        private FloorSurfaceService _floorService;
+
+        [SerializeField, Tooltip("トースト。未設定ならシーン内から探す")]
+        private StatusBannerView _statusBanner;
 
         [Header("現在のブロック（Phase 4-C のパレット UI が更新する）")]
         [SerializeField, Tooltip("X 軸のセル数（0.5m 刻み）")]
@@ -140,6 +147,43 @@ namespace Mrocks.App.Interaction
             set => _mode = value;
         }
 
+        /// <summary>
+        /// 配置可否の判定に使う現在の床。<b>必ず非 null・必ず有効</b>（<c>FloorSurfaceService</c> の契約）。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>未設定なら <c>null</c>。</b><see cref="BlockPlacementPlanner.Resolve"/> は
+        /// <c>null</c> を「床判定をスキップ」と解釈するので、シーンに
+        /// <see cref="FloorSurfaceService"/> が居ない場合でも従来どおり動く。
+        /// </para>
+        /// <para>
+        /// <b>毎フレーム service から引き直さない。</b><see cref="Awake"/> で 1 回解決し、
+        /// null のときだけ探し直す（貼り直しは setter で上書きする）。
+        /// </para>
+        /// </remarks>
+        public FloorRegion Floor
+        {
+            get
+            {
+                if (_floorOverride != null) return _floorOverride;
+
+                // service が後から生成された場合に備え、null のときだけ探し直す。
+                if (_floorService == null) _floorService = FindAnyObjectByType<FloorSurfaceService>();
+                return _floorService != null ? _floorService.Floor : null;
+            }
+            set => _floorOverride = value;
+        }
+
+        /// <summary>床の上書き（<c>null</c> なら <see cref="FloorSurfaceService"/> の値を使う）。</summary>
+        private FloorRegion _floorOverride;
+
+        /// <summary>
+        /// 配置可否の判定に使う配置済みブロック（<see cref="WorldData.Blocks"/>）。
+        /// <b>編集用のセッションが無ければ <c>null</c></b>（= 配置済みブロックなし）。
+        /// </summary>
+        public System.Collections.Generic.IReadOnlyList<BlockData> Blocks
+            => _session?.World?.Blocks;
+
         /// <summary>配置・削除を受け付けるか。</summary>
         public bool IsEnabled
         {
@@ -218,18 +262,20 @@ namespace Mrocks.App.Interaction
             // 手順 4〜5: 配置先セルを決めてプレビューを更新する。
             BlockData spec = CurrentSpec;
             PlacementTarget target = BlockPlacementPlanner.Resolve(
-                source.Ray, probe, frame, _mode, BlockPlacementPlanner.DefaultAirDistance);
+                source.Ray, probe, frame, _mode, Floor, Blocks, spec.SizeCells);
             LastTarget = target;
 
             // 近すぎるヒットは無視する（Depth API の有効距離 0.2m 対策・設計 03 §4.5）。
+            // 空中配置（Air）は生成されないので除外は要らない（設計 03 §1.6.6.3）。
             bool tooClose = target.Kind != PlacementTargetKind.None
-                && target.Kind != PlacementTargetKind.Air
+                && target.Kind != PlacementTargetKind.NotPlaceable
                 && (target.Point - source.Ray.origin).sqrMagnitude
                    < _minimumPlacementDistance * _minimumPlacementDistance;
 
             if (tooClose) target = PlacementTarget.None;
 
-            // 削除モードでは配置プレビューを出さない（「ここに置く」と誤解させない）。
+            // ルール上置けないときはプレビューを出さない（「ここに置く」と誤解させない）。
+            // トーストは毎フレームではなく、トリガーを引いたときだけ出す（設計 03 §1.6.6.6）。
             bool showPlacementPreview = target.HasPlacement && _mode == PlacementMode.Place;
 
             _preview?.Show(
@@ -252,6 +298,13 @@ namespace Mrocks.App.Interaction
                 return;
             }
 
+            // セルは決まったがルール違反。明示操作の結果なので 1 回だけ理由を知らせる。
+            if (target.IsBlockedByRule)
+            {
+                ReportRejection(target.Rejection, triggered);
+                return;
+            }
+
             if (target.IsDeletion)
             {
                 if (!_allowDeletion) return;
@@ -265,6 +318,37 @@ namespace Mrocks.App.Interaction
         // ------------------------------------------------------------------
         // 内部
         // ------------------------------------------------------------------
+
+        /// <summary>
+        /// ルール上置けないことを 1 回だけ知らせる（トースト + ログ）。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>毎フレーム呼ばない。</b>呼ぶのはトリガーを引いた瞬間だけ（設計 03 §1.6.6.6）。
+        /// レイを動かせば置ける場所に入るので、レイの移動中に鳴らすと煩わしい。
+        /// </para>
+        /// <para>
+        /// <b>文言は <see cref="PlacementRejectionLabel"/> に集約する</b>
+        /// （<c>AppRoot</c> / <c>ToolPanelView</c> と同じ流儀。ログとトーストで文言が食い違わない）。
+        /// </para>
+        /// </remarks>
+        private void ReportRejection(PlacementRejection rejection, IBlockRaySource source)
+        {
+            string message = PlacementRejectionLabel.Describe(rejection);
+            if (string.IsNullOrEmpty(message)) return;
+
+            if (_logOperations)
+            {
+                Debug.Log($"[MROCKS] {message}（reason={rejection} source={source.SourceId} mode={_mode}）。");
+            }
+
+            if (_statusBanner == null) _statusBanner = FindAnyObjectByType<StatusBannerView>();
+            if (_statusBanner != null)
+            {
+                _statusBanner.SetVisible(true);
+                _statusBanner.ShowToast(message);
+            }
+        }
 
         private void TryPlace(Int3 cell, BlockData spec)
         {
@@ -339,6 +423,8 @@ namespace Mrocks.App.Interaction
             if (_router == null) _router = FindAnyObjectByType<BlockRayRouter>();
             if (_preview == null) _preview = FindAnyObjectByType<BlockPreviewVisual>();
             if (_worldRenderer == null) _worldRenderer = FindAnyObjectByType<WorldRenderer>();
+            if (_floorService == null) _floorService = FindAnyObjectByType<FloorSurfaceService>();
+            if (_statusBanner == null) _statusBanner = FindAnyObjectByType<StatusBannerView>();
         }
 
         private static Int3 ClampSize(Int3 size)

@@ -47,7 +47,24 @@ namespace Mrocks.Core.Session
         /// <see cref="AppStateMachine.ApproveRestoreAutosave"/> /
         /// <see cref="AppStateMachine.CancelConfirm"/> で閉じる。
         /// </remarks>
-        RestoreAutosave
+        RestoreAutosave,
+
+        /// <summary>
+        /// 「Z 軸を正面に」を実行しようとした（設計 02 §2.5.8 / Phase 24）。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>ブロックが 1 個以上あるときだけ出る</b>（空ワールドでは見た目が 1mm も変わらないので
+        /// 確認せずに適用する。判断は <c>AppRoot</c>）。理由は影響の大きさ:
+        /// ブロックは <c>Origin</c> からの距離に比例して動く（5m 先を 90° 回すと約 7.07m）。
+        /// 原点再設定の「最大 0.25m」より 1〜2 桁大きい。
+        /// </para>
+        /// <para>
+        /// <b>「実行 / キャンセル」の 2 択。</b><see cref="ResolveConfirm"/>（保存 / 破棄）は使わない
+        /// （データは変わらないので保存の概念が無い。不変条件 I57）。
+        /// </para>
+        /// </remarks>
+        AlignYaw
     }
 
     /// <summary>確認ダイアログを閉じた後に実行する遷移。設計 01 §3.2 の「元の遷移先」。</summary>
@@ -127,6 +144,16 @@ namespace Mrocks.Core.Session
 
         /// <summary>原点再設定が承認されたとき。既存ブロックの再配置は購読側の責務。</summary>
         public event Action OriginResetApproved;
+
+        /// <summary>
+        /// 「Z 軸を正面に」が承認されたとき。yaw の算出と適用は購読側の責務。
+        /// </summary>
+        /// <remarks>
+        /// <b><see cref="OriginResetApproved"/> と同型にする理由:</b> 状態機械が
+        /// <c>WorldSession</c> を持たない方針を崩さないため。判断（<c>GridYaw.AlignWorld</c>）と
+        /// 副作用（dirty・再描画・トースト）は <c>AppRoot</c> が担う（設計 03 §3.9）。
+        /// </remarks>
+        public event Action YawAlignApproved;
 
         /// <summary>
         /// 復旧用オートセーブの復元が承認されたとき。対象ワールド ID は
@@ -317,6 +344,21 @@ namespace Mrocks.Core.Session
         }
 
         /// <summary>
+        /// <c>WorldEditing</c> から <see cref="ConfirmReason.AlignYaw"/> の確認を開く。Phase 24。
+        /// </summary>
+        /// <remarks>
+        /// <b>空ワールドのときは呼ばない。</b>ブロックが無ければ見た目が変わらないので、
+        /// <c>AppRoot.RequestAlignYaw</c> が確認を挟まずに適用する
+        /// （<see cref="AppStateMachine"/> は <c>WorldSession</c> を持たないので、この判断はしない）。
+        /// </remarks>
+        public void RequestAlignYaw()
+        {
+            if (!CanRun(nameof(RequestAlignYaw), AppState.WorldEditing)) return;
+
+            OpenConfirm(ConfirmReason.AlignYaw);
+        }
+
+        /// <summary>
         /// 起動時に復旧用オートセーブがあれば「復元しますか？」を開く。設計 03 §5.3 の W-7。
         /// </summary>
         /// <param name="worldId">オートセーブの対象ワールド ID。</param>
@@ -368,6 +410,15 @@ namespace Mrocks.Core.Session
             {
                 Warn($"{nameof(ResolveConfirm)}: {ConfirmReason.RestoreAutosave} には使えません。" +
                      $"{nameof(ApproveRestoreAutosave)} か {nameof(DeclineRestoreAutosave)} を使ってください");
+                return;
+            }
+
+            if (Modal.Value == ConfirmReason.AlignYaw)
+            {
+                // 設計 02 §2.5.8 / 不変条件 I57: 保存の概念が無い。使うと状態機械が警告して無視し、
+                // 「実行」を押しても何も起きずダイアログが開いたまま固まる（B-1 と同じ形）。
+                Warn($"{nameof(ResolveConfirm)}: {ConfirmReason.AlignYaw} には使えません。" +
+                     $"{nameof(ApproveAlignYaw)} か {nameof(CancelConfirm)} を使ってください");
                 return;
             }
 
@@ -426,6 +477,26 @@ namespace Mrocks.Core.Session
 
             CloseConfirm();
             OriginResetApproved?.Invoke();
+        }
+
+        /// <summary>
+        /// <see cref="ConfirmReason.AlignYaw"/> を承認する。状態は <c>WorldEditing</c> のまま。
+        /// yaw の算出と適用は <see cref="YawAlignApproved"/> の購読側の責務。
+        /// </summary>
+        /// <remarks>
+        /// <see cref="ApproveResetOrigin"/> と同型。承認は「閉じて通知する」だけを行い、
+        /// <c>WorldSession</c> には触らない（設計 02 §2.5.8）。
+        /// </remarks>
+        public void ApproveAlignYaw()
+        {
+            if (Modal != ConfirmReason.AlignYaw)
+            {
+                Warn($"{nameof(ApproveAlignYaw)}: {ConfirmReason.AlignYaw} の確認が出ていないため無視しました");
+                return;
+            }
+
+            CloseConfirm();
+            YawAlignApproved?.Invoke();
         }
 
         /// <summary>

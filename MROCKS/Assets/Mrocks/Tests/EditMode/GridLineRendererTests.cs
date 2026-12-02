@@ -547,6 +547,269 @@ namespace Mrocks.Tests.EditMode
             }
         }
 
+        // ------------------------------------------------------------------
+        // 床ポリゴンによるクリップ（設計 03 §1.6.5.4 / 不変条件 I41）
+        // ------------------------------------------------------------------
+
+        /// <summary>
+        /// <b>ポリゴンを渡すとメッシュを作り直し、線がポリゴンの内側に収まる。</b>
+        /// </summary>
+        /// <remarks>
+        /// 矩形（<c>Rebuild(frame)</c>）の 162 本はそのまま（既存テストが固定）。
+        /// ここでは<b>ポリゴン版だけ</b>の挙動を見る。
+        /// </remarks>
+        [Test]
+        public void GridLineRenderer_RebuildWithPolygon_ReclipsMesh()
+        {
+            var go = new GameObject("GridLineRendererTest", typeof(MeshFilter), typeof(MeshRenderer));
+            var sut = go.AddComponent<GridLineRenderer>();
+
+            try
+            {
+                var frame = new Mrocks.Core.Grid.GridFrame { Origin = Vector3.zero, YawDegrees = 0f };
+                sut.Rebuild(frame);
+
+                Assert.AreEqual(GridLineSpec.TotalLineCount, sut.LineCount, "まず矩形で 162 本");
+                int buildsAfterRectangle = sut.BuildCount;
+
+                var square = new System.Collections.Generic.List<Vector2>
+                {
+                    new Vector2(-4f, -3f), new Vector2(4f, -3f),
+                    new Vector2(4f, 3f), new Vector2(-4f, 3f)
+                };
+
+                sut.Rebuild(frame, square);
+
+                Assert.AreEqual(buildsAfterRectangle + 1, sut.BuildCount, "ポリゴンが来たら作り直す");
+                Assert.Less(sut.LineCount, GridLineSpec.TotalLineCount, "矩形より少ない本数になる");
+
+                Mesh mesh = go.GetComponent<MeshFilter>().sharedMesh;
+                Assert.IsNotNull(mesh);
+                Assert.LessOrEqual(mesh.bounds.size.x, 8f + 1e-2f, $"bounds.x = {mesh.bounds.size.x}");
+                Assert.LessOrEqual(mesh.bounds.size.z, 6f + 1e-2f, $"bounds.z = {mesh.bounds.size.z}");
+                Assert.AreEqual(0f, mesh.bounds.size.y, 1e-2f, "床のみ（縦面なし）");
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
+        }
+
+        /// <summary>
+        /// <b>同じポリゴンなら作り直さない / 原点だけの変更でも作り直さない /
+        /// ポリゴンがあるときの yaw 変更では作り直す。</b>
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// ここが壊れると、原点再設定のたびに 162 本のメッシュ再構築が走る（不変条件 I41）。
+        /// </para>
+        /// <para>
+        /// <b>指紋はワールド座標で取る</b>ので、原点が動いてもポリゴンの指紋は変わらない
+        /// （床は現実に固定）。変換はフレームローカルへ落とすときだけ行う。
+        /// </para>
+        /// <para>
+        /// <b>手順 2 で yaw を変えたら作り直す（設計 02 §2.5.7 / D38）。</b>
+        /// クリップ形状はワールドのポリゴンをローカルへ落として作るので、yaw が変われば形も回る。
+        /// 以前のこのテストは「原点と yaw を同時に動かしても作り直さない」を assert しており、
+        /// <b>「yaw を変えるとグリッドが現実の床からずれる」バグを固定していた</b>。
+        /// </para>
+        /// </remarks>
+        [Test]
+        public void GridLineRenderer_SamePolygon_DoesNotRebuild()
+        {
+            var go = new GameObject("GridLineRendererTest", typeof(MeshFilter), typeof(MeshRenderer));
+            var sut = go.AddComponent<GridLineRenderer>();
+
+            try
+            {
+                var square = new System.Collections.Generic.List<Vector2>
+                {
+                    new Vector2(-4f, -3f), new Vector2(4f, -3f),
+                    new Vector2(4f, 3f), new Vector2(-4f, 3f)
+                };
+
+                var frame = new Mrocks.Core.Grid.GridFrame { Origin = Vector3.zero, YawDegrees = 0f };
+                sut.Rebuild(frame, square);
+                int buildsAfterFirst = sut.BuildCount;
+                int linesAfterFirst = sut.LineCount;
+
+                // 1) 同じポリゴン（別配列）でも作り直さない。
+                sut.Rebuild(frame, new System.Collections.Generic.List<Vector2>(square));
+                Assert.AreEqual(buildsAfterFirst, sut.BuildCount, "同じポリゴンでは作り直さない");
+                Assert.AreEqual(linesAfterFirst, sut.LineCount);
+
+                // 2a) 原点だけ動かしても作り直さない（Transform で表現する。I41 の原点側）。
+                var moved = new Mrocks.Core.Grid.GridFrame
+                {
+                    Origin = new Vector3(1.5f, 0f, -2f),
+                    YawDegrees = 0f
+                };
+                sut.Rebuild(moved, square);
+
+                Assert.AreEqual(buildsAfterFirst, sut.BuildCount, "原点だけでは作り直さない");
+                Assert.AreEqual(moved.Origin, go.transform.position, "Transform は追従する");
+
+                // 2b) ポリゴンがある状態で yaw を変えたら作り直す（D38。ローカル形状が回る）。
+                var rotated = new Mrocks.Core.Grid.GridFrame
+                {
+                    Origin = moved.Origin,
+                    YawDegrees = 30f
+                };
+                sut.Rebuild(rotated, square);
+
+                Assert.AreEqual(buildsAfterFirst + 1, sut.BuildCount,
+                    "ポリゴンがあるときの yaw 変更では作り直す（床からずれないため）");
+                Assert.AreEqual(rotated.Origin, go.transform.position, "Transform は追従する");
+                Assert.AreEqual(30f, go.transform.rotation.eulerAngles.y, 1e-3f);
+
+                // 2c) 同じ yaw をもう一度渡しても作り直さない（再生成の暴走を防ぐ）。
+                sut.Rebuild(rotated, square);
+                Assert.AreEqual(buildsAfterFirst + 1, sut.BuildCount, "同じ yaw では作り直さない");
+
+                // 3) ポリゴンが変われば作り直す。
+                var smaller = new System.Collections.Generic.List<Vector2>
+                {
+                    new Vector2(-3f, -2f), new Vector2(3f, -2f),
+                    new Vector2(3f, 2f), new Vector2(-3f, 2f)
+                };
+                sut.Rebuild(rotated, smaller);
+
+                Assert.AreEqual(buildsAfterFirst + 2, sut.BuildCount, "形が変われば作り直す");
+                Assert.Less(sut.LineCount, linesAfterFirst);
+
+                // 4) 床が無くなった（null）ら矩形へ戻す。
+                sut.Rebuild(rotated);
+                Assert.AreEqual(buildsAfterFirst + 3, sut.BuildCount, "矩形へ戻すときも作り直す");
+                Assert.AreEqual(GridLineSpec.TotalLineCount, sut.LineCount, "矩形の 162 本");
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
+        }
+
+        /// <summary>
+        /// <b>床ポリゴンがあるとき、yaw を変えたらメッシュを作り直す</b>（設計 02 §2.5.7 / D38）。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>これが Phase 24 で直したバグの回帰テスト。</b>クリップ形状はワールドの床ポリゴンを
+        /// <c>WorldToLocal</c> でローカルへ落として作るので、yaw が変わると<b>ローカル形状も回る</b>。
+        /// 指紋はワールド座標で取るため yaw の変化を見ておらず、以前は作り直さなかった。
+        /// 症状は「回した後、現実の床からはみ出した場所に線が出る / 床の内側なのに線が消える」。
+        /// </para>
+        /// <para>
+        /// <b>ビルド回数だけでなく、ローカル形状が実際に変わったことも見る。</b>
+        /// 回数だけだと「作り直したが中身が同じ」を見逃す。
+        /// </para>
+        /// </remarks>
+        [Test]
+        public void GridLineRenderer_PolygonWithYawChange_RebuildsMesh()
+        {
+            var go = new GameObject("GridLineRendererTest", typeof(MeshFilter), typeof(MeshRenderer));
+            var sut = go.AddComponent<GridLineRenderer>();
+
+            try
+            {
+                // 4m x 3m の床。yaw 0 と yaw 45 ではローカルへ落とした形が明確に違う。
+                var floor = new System.Collections.Generic.List<Vector2>
+                {
+                    new Vector2(-4f, -3f), new Vector2(4f, -3f),
+                    new Vector2(4f, 3f), new Vector2(-4f, 3f)
+                };
+
+                var frame = new Mrocks.Core.Grid.GridFrame { Origin = Vector3.zero, YawDegrees = 0f };
+                sut.Rebuild(frame, floor);
+                int buildsAfterFirst = sut.BuildCount;
+
+                MeshFilter filter = go.GetComponent<MeshFilter>();
+                Vector3 boundsAtZero = filter.sharedMesh.bounds.size;
+
+                var rotated = new Mrocks.Core.Grid.GridFrame { Origin = Vector3.zero, YawDegrees = 45f };
+                sut.Rebuild(rotated, floor);
+
+                Assert.AreEqual(buildsAfterFirst + 1, sut.BuildCount, "yaw 変更で作り直す（D38）");
+                Assert.AreEqual(45f, go.transform.rotation.eulerAngles.y, 1e-3f, "Transform も追従する");
+
+                Vector3 boundsAtFortyFive = filter.sharedMesh.bounds.size;
+
+                // ローカル形状が回っているので、メッシュの AABB は x/z で入れ替わり正方形寄りになる。
+                Assert.AreNotEqual(boundsAtZero, boundsAtFortyFive,
+                    "回した後のローカルポリゴンでクリップし直している（古い形状が残っていない）");
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
+        }
+
+        /// <summary>
+        /// <b>床ポリゴンが無い（矩形）とき、yaw を変えても作り直さない</b>（設計 02 §2.5.7 / D38）。
+        /// </summary>
+        /// <remarks>
+        /// 矩形はフレームローカル座標で固定（±10m の正方形）なので、Transform の回転だけで正しい見た目になる。
+        /// ここで作り直すと、ボタンを押すたびに 162 本を再生成する無駄が出る。
+        /// </remarks>
+        [Test]
+        public void GridLineRenderer_RectangleWithYawChange_DoesNotRebuild()
+        {
+            var go = new GameObject("GridLineRendererTest", typeof(MeshFilter), typeof(MeshRenderer));
+            var sut = go.AddComponent<GridLineRenderer>();
+
+            try
+            {
+                sut.Rebuild(new Mrocks.Core.Grid.GridFrame { Origin = Vector3.zero, YawDegrees = 0f });
+                int buildsAfterFirst = sut.BuildCount;
+
+                var rotated = new Mrocks.Core.Grid.GridFrame
+                {
+                    Origin = new Vector3(1f, 0f, 2f),
+                    YawDegrees = 30f
+                };
+                sut.Rebuild(rotated);
+
+                Assert.AreEqual(buildsAfterFirst, sut.BuildCount,
+                    "矩形では yaw 変更で作り直さない（Transform だけで正しい）");
+                Assert.AreEqual(30f, go.transform.rotation.eulerAngles.y, 1e-3f, "見た目は追従する");
+                Assert.AreEqual(GridLineSpec.TotalLineCount, sut.LineCount, "162 本のまま");
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
+        }
+
+        /// <summary>
+        /// <b>線が 0 本になるポリゴンでも例外を投げず、マテリアルは用意する。</b>
+        /// 設計 03 §1.6.5.5 / 不変条件 I42。
+        /// </summary>
+        [Test]
+        public void GridLineRenderer_EmptyClip_IsNormalAndKeepsMaterial()
+        {
+            var go = new GameObject("GridLineRendererTest", typeof(MeshFilter), typeof(MeshRenderer));
+            var sut = go.AddComponent<GridLineRenderer>();
+
+            try
+            {
+                // 走査線が 1 本も通らない極小ポリゴン。
+                var tiny = new System.Collections.Generic.List<Vector2>
+                {
+                    new Vector2(0.31f, 0.31f), new Vector2(0.34f, 0.31f), new Vector2(0.31f, 0.34f)
+                };
+
+                Assert.DoesNotThrow(() => sut.Rebuild(
+                    new Mrocks.Core.Grid.GridFrame { Origin = Vector3.zero, YawDegrees = 0f }, tiny));
+
+                Assert.AreEqual(0, sut.LineCount, "線が 0 本でも正常（I42）");
+                Assert.IsTrue(sut.HasMaterial, "空メッシュでもマテリアルは用意する");
+                Assert.IsNotNull(go.GetComponent<MeshFilter>().sharedMesh, "空のメッシュを持つ");
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
+        }
+
         /// <summary>補助線用の子 GameObject は <see cref="GridLineRenderer"/> を持たない
         /// （<c>FindAnyObjectByType</c> が 2 個見つけてはいけない）。</summary>
         [Test]

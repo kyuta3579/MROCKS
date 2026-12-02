@@ -16,6 +16,17 @@ namespace Mrocks.Tests.EditMode
         private static GridFrame FrameAt(float x, float z = 0f)
             => new GridFrame { Origin = new Vector3(x, 0f, z), YawDegrees = 0f };
 
+        /// <summary>
+        /// 高さを指定してフレームを作る（Phase 23 で追加）。
+        /// </summary>
+        /// <remarks>
+        /// <b><see cref="FrameAt"/> を変えずに追加する理由:</b> 既存 18 件は「原点の高さは常に 0」を
+        /// 前提に書かれている。既存ヘルパに引数を足すと全テストの意味が静かに変わるので、
+        /// <b>高さを渡したいテストだけ</b>がこちらを使う。
+        /// </remarks>
+        private static GridFrame FrameAtY(float x, float y, float z = 0f)
+            => new GridFrame { Origin = new Vector3(x, y, z), YawDegrees = 0f };
+
         /// <summary>§5.6 例 3: delta = (-1,0,0)、ブロック間隔 1.00m 維持、変位は両方 -0.20m。</summary>
         [Test]
         public void Rebase_Example3_UniformDelta()
@@ -159,17 +170,33 @@ namespace Mrocks.Tests.EditMode
             }
         }
 
-        /// <summary>D13: 原点再設定で <c>cell.Y</c> は変化しない。</summary>
-        [Test]
-        public void Rebase_DoesNotChangeCellY()
+        /// <summary>D13: 原点再設定で <c>cell.Y</c> は <c>delta.Y</c> だけ変化する（3 軸すべて一様）。</summary>
+        /// <remarks>
+        /// <para>
+        /// <b>Phase 23 で「変化しない」から「<c>delta.Y</c> だけ変化する」に変わった。</b>
+        /// 原点の高さが「検出した床」になったので、階段を上って原点を再設定すると Y も動く
+        /// （設計 02 §5.6 例 7）。
+        /// </para>
+        /// <para>
+        /// <b>床の高さが同じなら従来どおり不変</b>（<c>[TestCase(0f, 0)]</c>）。
+        /// 同じテストで両方を固定しないと、「Y が動く」を理由に
+        /// 「Y が勝手に動く」退行を見逃す。
+        /// </para>
+        /// </remarks>
+        /// <param name="newOriginY">新しい原点の高さ（m）。</param>
+        /// <param name="expectedDeltaY"><c>Quantize(0 - newOriginY)</c> の期待値（セル）。</param>
+        [TestCase(0f, 0)]
+        [TestCase(1.5f, -3)]
+        public void Rebase_ChangesCellYByDeltaY(float newOriginY, int expectedDeltaY)
         {
             var oldFrame = FrameAt(0.00f, 0.00f);
-            var newFrame = FrameAt(0.9f, -1.3f);
+            var newFrame = FrameAtY(0.9f, newOriginY, -1.3f);
 
             foreach (var cell in new[] { new Int3(0, 0, 0), new Int3(2, 3, 1), new Int3(-4, 6, -2) })
             {
                 var cellNew = GridRebase.RebaseCell(cell, oldFrame, newFrame);
-                Assert.AreEqual(cell.Y, cellNew.Y, $"D13: cell {cell} の Y は不変");
+                Assert.AreEqual(cell.Y + expectedDeltaY, cellNew.Y,
+                    $"D13: cell {cell} の Y は delta.Y だけ動く（newOriginY={newOriginY}）");
             }
         }
 
@@ -303,6 +330,12 @@ namespace Mrocks.Tests.EditMode
         }
 
         /// <summary>§5.3 の実装シーケンス: 原点更新 + 全ブロック再配置。</summary>
+        /// <remarks>
+        /// <b>Phase 23 で入力の y を 0（= 床）に直した。**旧入力は <c>1.65f</c>（頭の高さ）で、
+        /// <c>Origin.y</c> を 0 に落とす実装を前提にしていた。新設計では呼び出し側が
+        /// <b>床の高さ</b>を渡すので、<c>1.65f</c> を渡すと <c>delta.Y = -3</c> になり意図が変わる
+        /// （設計 04 §3.6 (b)）。「y を保持する」ことは <see cref="RebaseWorld_KeepsOriginY"/> が固定する。
+        /// </remarks>
         [Test]
         public void RebaseWorld_UpdatesOriginAndBlocks()
         {
@@ -317,17 +350,21 @@ namespace Mrocks.Tests.EditMode
                 }
             };
 
-            var delta = GridRebase.RebaseWorld(world, new Vector3(0.30f, 1.65f, 0f));
+            var delta = GridRebase.RebaseWorld(world, new Vector3(0.30f, 0f, 0f));
 
             Assert.AreEqual(new Int3(-1, 0, 0), delta, "delta は (-1,0,0)");
             Assert.AreEqual(0.30f, world.Frame.Origin.x, 1e-5f, "原点は新しい足元");
-            Assert.AreEqual(0f, world.Frame.Origin.y, 1e-5f, "原点の y は床 (0) に落とす");
+            Assert.AreEqual(0f, world.Frame.Origin.y, 1e-5f, "床の高さを渡したので y は 0 のまま");
 
             Assert.AreEqual(new Int3(-1, 0, 0), world.Blocks[0].Cell, "A の再配置");
             Assert.AreEqual(new Int3(1, 0, 0), world.Blocks[1].Cell, "B の再配置");
         }
 
         /// <summary>変化が無ければ delta は 0。</summary>
+        /// <remarks>
+        /// <b>Phase 23 で入力の y を 0 に直した。</b>旧入力 <c>1.6f</c> は頭の高さであり、
+        /// 新設計では <c>delta.Y = Quantize(0 - 1.6) = -3</c> になって「動いた」ことになる。
+        /// </remarks>
         [Test]
         public void RebaseWorld_NoMove_ReturnsZeroDelta()
         {
@@ -338,9 +375,111 @@ namespace Mrocks.Tests.EditMode
                 Blocks = { new BlockData(new Int3(1, 0, 1), new Int3(1, 1, 1), BlockColorId.Blue, 100) }
             };
 
-            var delta = GridRebase.RebaseWorld(world, new Vector3(1.0f, 1.6f, 2.0f));
+            var delta = GridRebase.RebaseWorld(world, new Vector3(1.0f, 0f, 2.0f));
             Assert.AreEqual(Int3.Zero, delta, "同じ足元なら delta 0");
             Assert.AreEqual(new Int3(1, 0, 1), world.Blocks[0].Cell);
+        }
+
+        /// <summary>D30 / I48: <c>RebaseWorld</c> は <paramref name="newOrigin"/>.y を保持する（0 に落とさない）。</summary>
+        /// <remarks>
+        /// <b>これが不具合の本体。</b>以前は <c>new Vector3(newOrigin.x, 0f, newOrigin.z)</c> で
+        /// y を捨てていたため、床が tracking space の y=0 に無い部屋では原点の高さが現実と合わず、
+        /// ブロックが沈んだ（<c>findings.md</c> §30）。
+        /// </remarks>
+        [Test]
+        public void RebaseWorld_KeepsOriginY()
+        {
+            var world = new WorldData
+            {
+                Id = "w-test",
+                Frame = FrameAt(0.00f),
+                Blocks = { new BlockData(Int3.Zero, new Int3(1, 1, 1), BlockColorId.Green, 100) }
+            };
+
+            var delta = GridRebase.RebaseWorld(world, new Vector3(0.30f, -0.18f, 0f));
+
+            Assert.AreEqual(-0.18f, world.Frame.Origin.y, 1e-5f, "y は 0 に落ちない（検出した床の高さ）");
+            Assert.AreEqual(0.30f, world.Frame.Origin.x, 1e-5f);
+            Assert.AreEqual(0, delta.Y, "-0.18m は半セル未満なのでセルは動かない");
+        }
+
+        /// <summary>
+        /// D30 / I48 / 設計 02 §5.6 例 7: 階段を上って原点を再設定すると <c>delta.Y</c> が負になり、
+        /// 全ブロックの <c>Cell.Y</c> が一様に動く。<b>ワールド位置は 1mm も動かない。</b>
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>クランプで潰れないことが肝。</b>修正前は <c>shifted.Y &lt; 0</c> を 0 にクランプしていたので、
+        /// 1 階の 2 ブロックが同じセルに重なってワールドが壊れた（<c>H12</c>）。
+        /// ユーザー決定 2026-12-01（負の <c>Cell.Y</c> を許可）でクランプを外した。
+        /// </para>
+        /// <para>
+        /// <b>期待値:</b> 旧原点 <c>y = 0</c>（1 階）/ 新原点 <c>y = 1.5</c>（2 階）→
+        /// <c>delta = Quantize(0 - 1.5) = -3</c>。
+        /// </para>
+        /// </remarks>
+        [Test]
+        public void RebaseWorld_VerticalMove_ProducesDeltaY()
+        {
+            var world = new WorldData
+            {
+                Id = "w-test",
+                Frame = FrameAt(0.00f),
+                Blocks =
+                {
+                    // A: 1 階の床に置いた 0.5m 立方（最小コーナー y = 0.00）。
+                    new BlockData(new Int3(0, 0, 0), new Int3(1, 1, 1), BlockColorId.Green, 100),
+
+                    // B: A の上に積んだ 2 段目（最小コーナー y = 0.50）。
+                    new BlockData(new Int3(0, 1, 0), new Int3(1, 1, 1), BlockColorId.Red, 100)
+                }
+            };
+
+            // 旧フレームでのワールド位置（ブロックは現実に固定なので、これが動いてはいけない）。
+            Vector3 aWorldBefore = world.Frame.CellMinToWorld(world.Blocks[0].Cell);
+            Vector3 bWorldBefore = world.Frame.CellMinToWorld(world.Blocks[1].Cell);
+
+            var delta = GridRebase.RebaseWorld(world, new Vector3(0f, 1.5f, 0f));
+
+            Assert.AreEqual(new Int3(0, -3, 0), delta, "2 階へ 1.5m 上がったので delta.Y = -3");
+            Assert.AreEqual(1.5f, world.Frame.Origin.y, 1e-5f, "原点の高さは 2 階の床");
+
+            // ★クランプされていないこと（潰れて重ならないこと）。
+            Assert.AreEqual(new Int3(0, -3, 0), world.Blocks[0].Cell, "A は (0,-3,0)（0 に潰れない）");
+            Assert.AreEqual(new Int3(0, -2, 0), world.Blocks[1].Cell, "B は (0,-2,0)（A と重ならない）");
+
+            // ワールド位置は不変（= ブロックは現実に固定されている）。
+            Vector3 aWorldAfter = world.Frame.CellMinToWorld(world.Blocks[0].Cell);
+            Vector3 bWorldAfter = world.Frame.CellMinToWorld(world.Blocks[1].Cell);
+
+            Assert.AreEqual(aWorldBefore.y, aWorldAfter.y, 1e-5f, "A のワールド y は動かない");
+            Assert.AreEqual(bWorldBefore.y, bWorldAfter.y, 1e-5f, "B のワールド y は動かない");
+            Assert.AreEqual(0.5f, bWorldAfter.y - aWorldAfter.y, 1e-5f, "A と B の高さの差は 0.5m のまま");
+        }
+
+        /// <summary>
+        /// I48: <paramref name="newOrigin"/>.y が非有限値なら<b>旧原点の y</b> に落とす（防御）。
+        /// </summary>
+        /// <remarks>
+        /// <b>0 ではなく旧値へ落とす理由:</b> 0 に落とすと「床が y=0 だった」と嘘をつくことになり、
+        /// 実際の床と数十 cm ずれる（今回の不具合と同じ見え方）。壊れた入力のときは
+        /// <b>直前まで正しかった値</b>を残すほうが被害が小さい。XZ も同じ扱いにする。
+        /// </remarks>
+        [Test]
+        public void RebaseWorld_NonFiniteY_FallsBackToOldY()
+        {
+            var world = new WorldData
+            {
+                Id = "w-test",
+                Frame = new GridFrame { Origin = new Vector3(0.5f, -0.12f, -0.4f), YawDegrees = 0f },
+                Blocks = { new BlockData(Int3.Zero, new Int3(1, 1, 1), BlockColorId.Green, 100) }
+            };
+
+            var delta = GridRebase.RebaseWorld(world, new Vector3(0.5f, float.NaN, -0.4f));
+
+            Assert.AreEqual(-0.12f, world.Frame.Origin.y, 1e-5f, "NaN は旧原点の y に落ちる");
+            Assert.AreEqual(Int3.Zero, delta, "原点が変わらないので delta 0");
+            Assert.IsFalse(float.IsNaN(world.Frame.Origin.y), "NaN を残さない");
         }
 
         /// <summary>null ワールドは例外を投げない。</summary>

@@ -141,6 +141,40 @@ namespace Mrocks.App.UI
             PanelPlacement.PlaceInFront(transform, eye, distance);
         }
 
+        /// <summary>
+        /// このパネルのワールド幅（m）。<c>CanvasRoot.sizeDelta.x * PanelScale</c>。設計 03 §3.8.7。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b><see cref="PanelScale"/> が <c>protected</c> なので、この計算は <see cref="PanelView"/> の中で行う。</b>
+        /// サブクラスに「幅 × スケール」を書かせると、スケールを変えたパネルで片方だけ直し忘れる。
+        /// </para>
+        /// <para>
+        /// <b>まだ組み立てていないパネルでも例外を投げない。</b><see cref="PrepareCanvas"/> は土台が無ければ
+        /// 最小構成の Canvas を作る（<c>AddComponent</c> しただけのテスト用 GameObject）。
+        /// その場合の寸法は RectTransform の既定値（100×100px）になる。<b>表示中のパネルは必ず
+        /// <c>SetVisible(true)</c> → <c>EnsureBuilt</c> → <c>SetCanvasSize</c> を通っている</b>ので、
+        /// <c>CollectOccupiedSlots</c> が読む値は常に実寸。
+        /// </para>
+        /// </remarks>
+        public float WorldWidthMeters => MeasureCanvas().x * PanelScale;
+
+        /// <summary>このパネルのワールド高さ（m）。設計 03 §3.8.7。</summary>
+        public float WorldHeightMeters => MeasureCanvas().y * PanelScale;
+
+        /// <summary>
+        /// <c>CanvasRoot</c> の現在の <c>sizeDelta</c>（px）。未構築でも 0 を返す。
+        /// </summary>
+        /// <remarks>
+        /// <see cref="PrepareCanvas"/> は土台が無ければ自分で作るので、<c>_prepared</c> を
+        /// 見てから呼ぶ（測定だけのために GameObject を増やさない）。
+        /// </remarks>
+        private Vector2 MeasureCanvas()
+        {
+            if (!_prepared) PrepareCanvas();
+            return _canvasRoot != null ? _canvasRoot.sizeDelta : Vector2.zero;
+        }
+
         // ------------------------------------------------------------------
         // 内部
         // ------------------------------------------------------------------

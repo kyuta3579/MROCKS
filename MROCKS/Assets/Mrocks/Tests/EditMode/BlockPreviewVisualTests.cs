@@ -390,5 +390,52 @@ namespace Mrocks.Tests.EditMode
             Assert.AreNotEqual(Mrocks.App.World.MrocksLayers.BlockIndex, layer,
                 "MrocksBlock に置くと自分のプレビューへ吸着する");
         }
+
+        // ------------------------------------------------------------------
+        // T22-6: 既定経路も床を見る
+        // ------------------------------------------------------------------
+
+        /// <summary>
+        /// <b>床を渡すと、床の外を指した既定経路では配置プレビューを出さない</b>（設計 04 T22-6）。
+        /// </summary>
+        /// <remarks>
+        /// 床の外（遠く）のフォールバック床を渡すと、レイと床平面の交点はその外側になるので
+        /// <see cref="Mrocks.App.Interaction.PlacementTargetKind.NotPlaceable"/> になり、
+        /// 配置プレビューは出ない（持ち手だけが残る）。
+        /// </remarks>
+        [Test]
+        public void Show_WithFloorOutside_DoesNotShowPlacementPreview()
+        {
+            // 正面 (+Z) を向いたレイは床平面と交差しない…ので、下向きに変える。
+            var source = new FakeBlockRaySource(
+                "right-hand", new Vector3(0f, 1.5f, 0f), new Vector3(0f, -1f, 1f).normalized);
+
+            Mrocks.Core.Grid.FloorRegion farFloor =
+                Mrocks.Core.Grid.FloorRegion.Fallback(new Vector3(100f, 0f, 100f));
+
+            _sut.Show(source, _frame, Spec(), showPlacementPreview: true, floor: farFloor);
+
+            Assert.IsTrue(_sut.IsHandVisible, "持ち手は常に出す");
+            Assert.IsFalse(_sut.IsPlacementVisible, "床の外なので配置プレビューは出さない");
+        }
+
+        /// <summary><b>床の内側を指せば既定経路でも配置プレビューが出る</b>（対照実験）。</summary>
+        [Test]
+        public void Show_WithFloorInside_ShowsPlacementPreview()
+        {
+            var source = new FakeBlockRaySource(
+                "right-hand", new Vector3(0f, 1.5f, 0f), new Vector3(0f, -1f, 1f).normalized);
+
+            Mrocks.Core.Grid.FloorRegion nearFloor =
+                Mrocks.Core.Grid.FloorRegion.Fallback(Vector3.zero);
+
+            _sut.Show(source, _frame, Spec(), showPlacementPreview: true, floor: nearFloor);
+
+            Assert.IsTrue(_sut.IsPlacementVisible, "足下のフォールバック床の内側なので出る");
+            Assert.AreEqual(
+                _frame.CellCenterToWorld(new Int3(0, 0, 3), new Int3(1, 1, 1)),
+                _sut.PlacementPreview.position,
+                "交点 (0,0,1.5) → セル (0,0,3) の中心 = (0.25, 0.25, 1.75)");
+        }
     }
 }

@@ -68,18 +68,55 @@ namespace Mrocks.Tests.EditMode
             Assert.AreEqual(3, target.Cell.Z, "z=1.5 → floor(1.5/0.5) = 3");
         }
 
-        /// <summary>床とも交差しなければ空中（origin + forward * 3m）（手順 4c）。</summary>
+        /// <summary>
+        /// <b>I50:</b> 「床平面」は <c>frame.Origin.y</c>。<c>0f</c> をハードコードしない。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>床が y=0 に無い部屋でしか区別できない。</b><c>Origin.y == 0</c> の部屋では
+        /// 「<c>Origin.y</c> を使う」「<c>0f</c> を使う」の結果が同じになるので、
+        /// このテストは<b>意図的に <c>Origin.y != 0</c></b> で書く（設計 04 §3.6 (a)）。
+        /// </para>
+        /// <para>
+        /// <b>修正前は <c>0f</c> だった</b>ので、床が 0.80m にある部屋では交点が現実の床より
+        /// 0.80m 下になり、そこからスナップしたブロックが沈んだ（<c>findings.md</c> §30）。
+        /// </para>
+        /// </remarks>
         [Test]
-        public void Resolve_FallsBackToAir_WhenRayPointsUpward()
+        public void Resolve_FloorPlane_UsesFrameOriginY()
+        {
+            var frame = new GridFrame { Origin = new Vector3(0f, 0.80f, 0f), YawDegrees = 0f };
+
+            // 原点 (0, 1.5, 0) から真下 45°。床平面 y = 0.80 と交わるのは z = 0.7。
+            var ray = new Ray(new Vector3(0f, 1.5f, 0f), new Vector3(0f, -1f, 1f).normalized);
+
+            PlacementTarget target = BlockPlacementPlanner.Resolve(ray, PlacementProbe.Miss, frame);
+
+            Assert.AreEqual(PlacementTargetKind.FloorPlane, target.Kind);
+            Assert.AreEqual(0.80f, target.Point.y, 1e-4f, "床平面は frame.Origin.y（0f ではない）");
+            Assert.AreEqual(1, target.Cell.Z, "z = 0.7 → floor(0.7/0.5) = 1");
+
+            // 配置されるブロックの底面も現実の床に来る。
+            Assert.AreEqual(0.80f, frame.CellMinToWorld(target.Cell).y, 1e-5f, "ブロックの底面は現実の床");
+        }
+
+        /// <summary>
+        /// <b>床とも交差しないレイは「配置先なし」</b>（旧「空中配置」は廃止）。
+        /// </summary>
+        /// <remarks>
+        /// ユーザー決定 2026-11-30「配置は検出した床面と、配置したブロックに接する場所に限定する」で
+        /// <c>origin + forward * 3m</c> の空中配置は要件から外れた（設計 03 §1.6.6.2 / 不変条件 I30）。
+        /// </remarks>
+        [Test]
+        public void Resolve_NoHitNoFloorIntersection_ReturnsNone()
         {
             var ray = new Ray(new Vector3(0f, 1.5f, 0f), Vector3.up);
 
             PlacementTarget target = BlockPlacementPlanner.Resolve(ray, PlacementProbe.Miss, _frame);
 
-            Assert.AreEqual(PlacementTargetKind.Air, target.Kind);
-            Assert.AreEqual(1.5f + BlockPlacementPlanner.DefaultAirDistance, target.Point.y, 1e-4f);
-            Assert.AreEqual(0, target.Cell.X);
-            Assert.AreEqual(0, target.Cell.Z);
+            Assert.AreEqual(PlacementTargetKind.None, target.Kind, "空を向いたレイは配置先を作らない");
+            Assert.IsFalse(target.HasPlacement);
+            Assert.IsFalse(target.IsBlockedByRule, "「置けない」ではなく「配置先が無い」");
         }
 
         /// <summary>

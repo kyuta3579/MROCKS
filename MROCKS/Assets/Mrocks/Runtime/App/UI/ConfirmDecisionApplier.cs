@@ -55,6 +55,7 @@ namespace Mrocks.App.UI
                 ConfirmDecisionKind.SaveAndContinue => Resolve(machine, save: true, discard: false),
                 ConfirmDecisionKind.DiscardAndContinue => Resolve(machine, save: false, discard: true),
                 ConfirmDecisionKind.ApproveResetOrigin => ApproveResetOrigin(machine),
+                ConfirmDecisionKind.ApproveAlignYaw => ApproveAlignYaw(machine),
                 ConfirmDecisionKind.ApproveRestoreAutosave => ApproveRestoreAutosave(machine),
                 ConfirmDecisionKind.DeclineRestoreAutosave => DeclineRestoreAutosave(machine),
                 ConfirmDecisionKind.Cancel => Cancel(machine),
@@ -71,6 +72,12 @@ namespace Mrocks.App.UI
         private static bool ApproveResetOrigin(AppStateMachine machine)
         {
             machine.ApproveResetOrigin();
+            return true;
+        }
+
+        private static bool ApproveAlignYaw(AppStateMachine machine)
+        {
+            machine.ApproveAlignYaw();
             return true;
         }
 

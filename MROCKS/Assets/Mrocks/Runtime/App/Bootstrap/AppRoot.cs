@@ -1,6 +1,7 @@
 namespace Mrocks.App.Bootstrap
 {
     using UnityEngine;
+    using System.Collections.Generic;
     using Mrocks.App.Interaction;
     using Mrocks.App.Lifecycle;
     using Mrocks.App.UI;
@@ -56,6 +57,10 @@ namespace Mrocks.App.Bootstrap
          Tooltip("フォーカス / 中断の供給元。Quest では QuestAppLifecycleSource")]
         private Object _lifecycleSource;
 
+        [SerializeField, Oculus.Interaction.Interface(typeof(IFloorSurfaceProvider)),
+         Tooltip("床の供給元。Quest では MrukFloorSurfaceProvider")]
+        private Object _floorSurfaceProviderSource;
+
         // ------------------------------------------------------------------
         // シーン参照
         // ------------------------------------------------------------------
@@ -91,6 +96,9 @@ namespace Mrocks.App.Bootstrap
         [SerializeField, Tooltip("復旧用オートセーブ。セッションを自動で同期する")]
         private UnsavedChangesWatcher _unsavedChangesWatcher;
 
+        [SerializeField, Tooltip("グリッドの床合わせと配置可否への配信。未設定ならシーン内から探す")]
+        private FloorSurfaceService _floorService;
+
         [SerializeField, Tooltip("フォーカス連動の入力停止")]
         private InputFocusGate _inputFocusGate;
 
@@ -112,6 +120,7 @@ namespace Mrocks.App.Bootstrap
         private AppStateMachine _stateMachine;
         private IOcclusionProvider _occlusionProvider;
         private IAppLifecycleSource _lifecycle;
+        private IFloorSurfaceProvider _floorProvider;
 
         /// <summary><see cref="SetSession"/> で購読したセッション（解除先を間違えないため保持）。</summary>
         private WorldSession _dirtySubscribedSession;
@@ -137,6 +146,16 @@ namespace Mrocks.App.Bootstrap
         /// <summary>ライフサイクルの供給元（未設定なら null）。</summary>
         public IAppLifecycleSource Lifecycle => _lifecycle;
 
+        /// <summary>床の供給元（未設定なら null）。</summary>
+        /// <remarks>
+        /// <b>未設定でも正常系。</b>床が無ければ足下平面（±10m）で全機能が動く
+        /// （ユーザー決定 2026-11-30 / 設計 03 §1.6.4）。<c>IOcclusionProvider</c> と同じ扱い。
+        /// </remarks>
+        public IFloorSurfaceProvider FloorProvider => _floorProvider;
+
+        /// <summary>床の配信役（未設定なら null）。</summary>
+        public FloorSurfaceService FloorService => _floorService;
+
         /// <summary>遮蔽の <see cref="IOcclusionProvider.TryEnable"/> の結果（未要求なら null）。</summary>
         /// <remarks>
         /// <b>「要求値」と「実際に効いているか」は別。</b>Simulator は深度を供給しないので、
@@ -161,6 +180,7 @@ namespace Mrocks.App.Bootstrap
 
             _occlusionProvider = _occlusionProviderSource as IOcclusionProvider;
             _lifecycle = _lifecycleSource as IAppLifecycleSource;
+            _floorProvider = _floorSurfaceProviderSource as IFloorSurfaceProvider;
 
             if (_occlusionProvider == null)
             {
@@ -174,6 +194,15 @@ namespace Mrocks.App.Bootstrap
                 Debug.LogWarning(
                     "[MROCKS] AppRoot: IAppLifecycleSource が未設定です。" +
                     "シーンに QuestAppLifecycleSource を置き、AppRoot から参照してください。");
+            }
+
+            if (_floorProvider == null)
+            {
+                // 床が無くても動く（足下 ±10m で配置可能）。LogError にはしない（IOcclusionProvider と同じ）。
+                Debug.LogWarning(
+                    "[MROCKS] AppRoot: IFloorSurfaceProvider が未設定です。" +
+                    "足下（±10m）のフォールバック床で動作します。" +
+                    "シーンに MrukFloorSurfaceProvider を置き、AppRoot から参照してください。");
             }
 
             // 1) 保存先。Application.persistentDataPath は Android / Editor で別パスだが、
@@ -190,6 +219,11 @@ namespace Mrocks.App.Bootstrap
             _stateMachine = new AppStateMachine();
             SubscribeStateMachine();
 
+            // 2.5) 床を配線する（グリッドのクリップと配置可否へ配信）。
+            //      service 自身の Awake（-420）は AppRoot（-450）より後なので、
+            //      provider の受け渡しはここで済ませる（service 側は既に設定済みなら触らない）。
+            WireFloor();
+
             // 3) UI・入力の初期状態。全部隠しておく（Boot 中は何も見せない）。
             InitializePanels();
         }
@@ -201,12 +235,37 @@ namespace Mrocks.App.Bootstrap
 
             // 遮蔽の有効化。非対応環境（macOS の Simulator）では false が返る = 正常系。
             if (_enableOcclusionOnStart) TryEnableOcclusion();
+
+            // 床の初回取得（設計 01 §8 / 03 §1.6.4 の「① AppRoot.Start」）。
+            // MrukFloorSurfaceProvider（-500）の Start より後なので、MRUK は既に初期化済み。
+            RefreshFloor();
+        }
+
+        /// <summary>床を今すぐ取り直してグリッドへ反映する（起動時・原点再設定の直後）。</summary>
+        /// <remarks>
+        /// <b>例外を外へ出さない。</b><see cref="FloorSurfaceService.RefreshNow"/> は provider の
+        /// 契約（例外を投げない）に守られているが、配信の受け手（<see cref="WorldRenderer"/>）が
+        /// 万一投げても起動を止めない。
+        /// </remarks>
+        public void RefreshFloor()
+        {
+            if (_floorService == null) return;
+
+            try
+            {
+                _floorService.RefreshNow();
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning($"[MROCKS] 床の取得に失敗しました。足下（±10m）で継続します: {e.Message}");
+            }
         }
 
         private void OnDestroy()
         {
             UnsubscribeStateMachine();
             UnsubscribePanels();
+            UnwireFloor();
         }
 
         // ------------------------------------------------------------------
@@ -278,6 +337,36 @@ namespace Mrocks.App.Bootstrap
         {
             if (_stateMachine == null) return;
             _stateMachine.RequestResetOrigin();
+        }
+
+        /// <summary>
+        /// 「Z 軸を正面に」を要求する（<c>ToolPanel</c> のボタン）。Phase 24 / 設計 03 §3.9。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>ブロックが無ければ確認せずに適用する</b>（設計 02 §2.5.8）。見た目が 1mm も変わらず、
+        /// 「最初に作業の向きを決める」という一番よく使う流れで毎回 1 クリック増えるのを避ける。
+        /// 判断は <c>BlockCount</c> を知っているこのクラスだけが行う
+        /// （<see cref="ToolPanelView"/> も <see cref="AppStateMachine"/> も <c>WorldSession</c> を持たない）。
+        /// </para>
+        /// <para>
+        /// <b>ブロックが 1 個以上なら確認を挟む。</b>影響が大きく（5m 先を 90° 回すと約 7.07m 動く）、
+        /// 元に戻すボタンが無いため。
+        /// </para>
+        /// </remarks>
+        public void RequestAlignYaw()
+        {
+            if (_stateMachine == null) return;
+
+            int blockCount = _session?.World?.BlockCount ?? 0;
+            if (blockCount == 0)
+            {
+                ApplyYawAlign();
+                return;
+            }
+
+            // WorldEditing でなければ状態機械が警告して無視する（既存の RequestResetOrigin と同じ）。
+            _stateMachine.RequestAlignYaw();
         }
 
         /// <summary>グリッド線の表示を切り替える（<c>ToolPanel</c> のトグル）。</summary>
@@ -374,6 +463,7 @@ namespace Mrocks.App.Bootstrap
             _stateMachine.ConfirmClosed += OnConfirmClosed;
             _stateMachine.QuitRequested += OnQuitRequested;
             _stateMachine.OriginResetApproved += OnOriginResetApproved;
+            _stateMachine.YawAlignApproved += OnYawAlignApproved;
             _stateMachine.DiscardApproved += OnDiscardApproved;
             _stateMachine.RestoreAutosaveApproved += OnRestoreAutosaveApproved;
             _stateMachine.RestoreAutosaveDeclined += OnRestoreAutosaveDeclined;
@@ -388,6 +478,7 @@ namespace Mrocks.App.Bootstrap
             _stateMachine.ConfirmClosed -= OnConfirmClosed;
             _stateMachine.QuitRequested -= OnQuitRequested;
             _stateMachine.OriginResetApproved -= OnOriginResetApproved;
+            _stateMachine.YawAlignApproved -= OnYawAlignApproved;
             _stateMachine.DiscardApproved -= OnDiscardApproved;
             _stateMachine.RestoreAutosaveApproved -= OnRestoreAutosaveApproved;
             _stateMachine.RestoreAutosaveDeclined -= OnRestoreAutosaveDeclined;
@@ -448,17 +539,24 @@ namespace Mrocks.App.Bootstrap
                 if (_worldRenderer != null) _worldRenderer.Render(null);
             }
 
+            // ★手元パネルを先に隠す。順序が逆だと、編集モードから戻った直後の
+            //   PlacePanelAvoidingOverlap が「まだ表示中の ToolPanel」を避けて起動パネルを
+            //   横へずらしてしまい、直後に ToolPanel が消えて不自然な位置に残る
+            //   （設計 03 §3.8.6 の「起動時は他にパネルが無い」を順序でも保証する）。
+            if (_palettePanel != null) _palettePanel.SetVisible(false);
+            if (_toolPanel != null) _toolPanel.SetVisible(false);
+
             if (_startupPanel != null)
             {
                 // 非アクティブから戻すと Awake → BuildUi が走るので、中身の差し替えはその後。
                 _startupPanel.SetVisible(true);
                 _startupPanel.SetWorlds(ListWorlds());
                 _startupPanel.ShowError(string.Empty);
-                PlaceInFront(_startupPanel, _startupPanelDistance);
-            }
 
-            if (_palettePanel != null) _palettePanel.SetVisible(false);
-            if (_toolPanel != null) _toolPanel.SetVisible(false);
+                // 経路を PlacePanelAvoidingOverlap に一本化しておく（設計 03 §3.8.6）。
+                // ここで重なり相手が居るのは「復元確認が開いたまま起動メニューへ戻った」場合だけ。
+                PlacePanelAvoidingOverlap(_startupPanel, _startupPanelDistance);
+            }
 
             // 起動メニューでは入力（レイ）を止めない。UI だけを操作できる状態にする。
             // ただしブロック配置は止める（ワールドが無いのでプレビューも出ない）。
@@ -613,7 +711,10 @@ namespace Mrocks.App.Bootstrap
                 // 非アクティブから戻すと Awake → BuildUi が走るので、Show はその後。
                 _confirmDialog.SetVisible(true);
                 _confirmDialog.Show(reason);
-                PlaceInFront(_confirmDialog, 0.7f);
+
+                // 0.7m 固定をやめ、表示中のパネルと重ならない位置を選ぶ（設計 03 §3.8.6）。
+                // 起動直後は StartupPanel、編集モードでは ToolPanel が残っている。
+                PlacePanelAvoidingOverlap(_confirmDialog, 0.7f);
             }
 
             // 背面の入力とレイを止める（ダイアログ自身は操作できる）。
@@ -645,6 +746,11 @@ namespace Mrocks.App.Bootstrap
         // ------------------------------------------------------------------
 
         /// <summary>新規ワールドの生成。<c>WorldEditing</c> へ入る直前に呼ばれる。</summary>
+        /// <remarks>
+        /// <b>原点の高さは <see cref="GetHeadPosition"/> が返す「検出した床の高さ」</b>を使う。
+        /// <see cref="GridFrame.AtFeet"/>（y=0）ではなく <see cref="GridFrame.AtFeetOnFloor"/> を通すのは、
+        /// 「現実の床を原点にする」経路をコードで 1 つに限定するため（不変条件 I46 / I47）。
+        /// </remarks>
         private void CreateNewWorld()
         {
             Vector3 head = GetHeadPosition();
@@ -654,7 +760,7 @@ namespace Mrocks.App.Bootstrap
             {
                 Id = id,
                 DisplayName = NextDisplayName(),
-                Frame = GridFrame.AtFeet(head),
+                Frame = GridFrame.AtFeetOnFloor(head, head.y),
                 Blocks = new System.Collections.Generic.List<BlockData>(),
                 CreatedUtc = string.Empty,
                 ModifiedUtc = string.Empty
@@ -741,25 +847,144 @@ namespace Mrocks.App.Bootstrap
 #endif
         }
 
+        /// <summary>
+        /// 原点再設定が承認された。<b>ブロックの再配置 → 再描画 → 床の取り直し</b>の順で行う。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>順序は <see cref="OriginResetApplier"/> が持つ（レビュー指摘 N-2）。</b>以前は
+        /// <c>GridRebase</c> と再描画だけを行い、<b>床を取り直していなかった</b>。設計 03 §1.6.4 は
+        /// 「② 原点再設定の承認直後」に <c>RefreshNow</c> を呼ぶと定めており、provider が無い環境では
+        /// フォールバック正方形が<b>旧足下のまま</b>残っていた（足下が 10m 以上動くと配置可能範囲がずれる）。
+        /// </para>
+        /// <para>
+        /// <b>床の取り直しは既存の処理がすべて終わった後（末尾）。</b>床の配信はグリッドと配置可否を
+        /// 作り直す契機なので、再配置より先に走らせると「まだ動いていないブロック」と
+        /// 「新しい原点で評価した床」が食い違う。
+        /// </para>
+        /// <para>
+        /// <b>トースト・ログ・dirty バッジは従来どおり</b>（再配置の直後・床の取り直しの前）。
+        /// 既存の挙動を変えないため、順序も据え置く。
+        /// </para>
+        /// </remarks>
         private void OnOriginResetApproved()
         {
             if (_session?.World == null) return;
 
             Vector3 head = GetHeadPosition();
 
-            // 案 A: ブロックを現実空間に固定し、セル座標を再量子化する（設計 02 §5）。
-            Int3 delta = GridRebase.RebaseWorld(_session.World, head);
-            _session.NotifyWorldMutated();
+            // 順序（再配置 → 再描画 → 床の取り直し）は OriginResetApplier が持つ。
+            // EditMode では AppRoot（MonoBehaviour）の Awake が走らず、この private メソッドを
+            // 直接叩けないので、順序の検証だけを純ロジック側で固定できるようにしてある
+            // （ConfirmDecisionApplier / AutosaveCleanup と同じ流儀。レビュー指摘 N-2）。
+            OriginResetApplier.Apply(
+                _session.World,
+                head,
+                afterRebase: delta =>
+                {
+                    // 案 A: ブロックを現実空間に固定し、セル座標を再量子化する（設計 02 §5）。
+                    _session.NotifyWorldMutated();
 
-            if (_worldRenderer != null)
+                    if (_worldRenderer != null)
+                    {
+                        _worldRenderer.Render(_session.World);
+                        _worldRenderer.RefreshFrame(_session.World.Frame);
+                    }
+
+                    ShowToast($"原点を再設定しました（セル差分 {delta.X},{delta.Y},{delta.Z}）");
+                    Log($"原点を再設定しました: origin={_session.World.Frame.Origin} delta={delta}");
+                    UpdateDirtyBadge();
+                },
+                refreshFloor: RefreshFloor);
+        }
+
+        /// <summary>
+        /// 「Z 軸を正面に」が承認された（設計 03 §3.9.1）。yaw を適用し、副作用を順に行う。
+        /// </summary>
+        /// <remarks>
+        /// <b><see cref="OnOriginResetApproved"/> と分担を揃える:</b> 状態機械は「承認された」としか
+        /// 言わず、判断（<see cref="GridYaw.AlignWorld"/>）と副作用（dirty・再描画・トースト）はここ。
+        /// </remarks>
+        private void OnYawAlignApproved() => ApplyYawAlign();
+
+        /// <summary>
+        /// 目線の水平前方へワールド軸を合わせる。設計 02 §2.5.4 / 設計 03 §3.9.1 の手順 1〜5。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>順序:</b> <c>NotifyWorldMutated</c> → <c>Render</c> → <c>UpdateDirtyBadge</c> → トースト。
+        /// <c>UpdateDirtyBadge</c> が <c>DirtyChanged</c> 経由で走るので、先に dirty を確定させて
+        /// <b>バッジと描画が同じ状態を見る</b>ようにする。
+        /// </para>
+        /// <para>
+        /// <b><c>Render</c> だけ呼び <c>RefreshFrame</c> は呼ばない。</b><c>Render</c> は内部で
+        /// <c>ApplyFrameDecorations</c> を呼ぶので、重ねると <see cref="GridLineRenderer.Rebuild"/> が
+        /// 2 回走る（<see cref="OnOriginResetApproved"/> の重複は新規経路では真似しない）。
+        /// </para>
+        /// <para>
+        /// <b>適用されなかったときに world も dirty も触らない。</b><c>AlreadyAligned</c> は
+        /// <c>GridYaw.AlignWorld</c> が書かずに <c>false</c> を返すので、ここで
+        /// <c>NotifyWorldMutated</c> を呼ばなければ未保存にならない（設計 02 §2.5.6）。
+        /// </para>
+        /// <para>
+        /// <b>例外を外へ出さない。</b><c>GridYaw.AlignWorld</c> は <c>world == null</c> でも投げない。
+        /// </para>
+        /// </remarks>
+        private void ApplyYawAlign()
+        {
+            Transform eye = ResolveEye();
+            if (eye == null)
             {
-                _worldRenderer.Render(_session.World);
-                _worldRenderer.RefreshFrame(_session.World.Frame);
+                ShowToast("正面の向きが取れません。");
+                return;
             }
 
-            ShowToast($"原点を再設定しました（セル差分 {delta.X},{delta.Y},{delta.Z}）");
-            Log($"原点を再設定しました: origin={_session.World.Frame.Origin} delta={delta}");
+            if (_session?.World == null) return;
+
+            float previousYaw = _session.World.Frame.YawDegrees;
+
+            bool applied = GridYaw.AlignWorld(
+                _session.World, eye.forward, out YawAlignOutcome outcome, out float yaw);
+
+            if (!applied)
+            {
+                switch (outcome)
+                {
+                    case YawAlignOutcome.DegenerateForward:
+                        ShowToast("正面の向きが取れません。水平方向を向いてから押してください。");
+                        break;
+
+                    case YawAlignOutcome.AlreadyAligned:
+                        ShowToast("Z 軸は既に正面を向いています。");
+                        break;
+
+                    case YawAlignOutcome.NoWorld:
+                        Log("Z 軸を合わせられませんでした。ワールドがありません。");
+                        break;
+
+                    default:
+                        ShowToast("Z 軸を合わせられませんでした。");
+                        break;
+                }
+
+                return;
+            }
+
+            // 1) 指紋を再計算（YawDegrees は保存される値なので dirty にする。設計 02 §2.5.6）。
+            _session.NotifyWorldMutated();
+
+            // 2) 全描画を作り直す（ブロック・グリッド・原点マーカー）。
+            if (_worldRenderer != null) _worldRenderer.Render(_session.World);
+
+            // 3) バッジ。
             UpdateDirtyBadge();
+
+            // 4) 結果を数値で返す（「思ったより回った / 回らなかった」を確認できるように）。
+            float delta = GridYaw.DeltaDegrees(previousYaw, yaw);
+            ShowToast($"Z 軸を正面に合わせました（回転 {delta:+0.0;-0.0;0.0}°）");
+
+            Log($"Z 軸を正面に合わせました: yaw {previousYaw:0.0}° → {yaw:0.0}° " +
+                $"origin={_session.World.Frame.Origin} blocks={_session.World.BlockCount}");
         }
 
         /// <summary>
@@ -888,6 +1113,7 @@ namespace Mrocks.App.Bootstrap
                 _toolPanel.GridVisibilityChanged += SetGridVisible;
                 _toolPanel.OcclusionModeChanged += SetOcclusionMode;
                 _toolPanel.OriginResetRequested += RequestResetOrigin;
+                _toolPanel.YawAlignRequested += RequestAlignYaw;
                 _toolPanel.SaveRequested += RequestSave;
                 _toolPanel.LeaveRequested += RequestLeaveWorld;
                 _toolPanel.QuitRequested += RequestQuit;
@@ -942,6 +1168,7 @@ namespace Mrocks.App.Bootstrap
                 _toolPanel.GridVisibilityChanged -= SetGridVisible;
                 _toolPanel.OcclusionModeChanged -= SetOcclusionMode;
                 _toolPanel.OriginResetRequested -= RequestResetOrigin;
+                _toolPanel.YawAlignRequested -= RequestAlignYaw;
                 _toolPanel.SaveRequested -= RequestSave;
                 _toolPanel.LeaveRequested -= RequestLeaveWorld;
                 _toolPanel.QuitRequested -= RequestQuit;
@@ -1120,7 +1347,143 @@ namespace Mrocks.App.Bootstrap
             return "World " + (count + 1);
         }
 
+        /// <summary>
+        /// 頭（<c>CenterEyeAnchor</c>）の位置。<b>y は「検出した床の高さ」</b>を入れる。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>なぜ <c>position.y</c>（頭の高さ）を返さないか:</b> 原点は「ユーザーが立つ
+        /// <b>床</b>の点」なので、頭の高さではなく床の高さを使う（<c>wants.md</c>）。
+        /// </para>
+        /// <para>
+        /// <b>なぜ <c>y = 0</c> に落とさないか:</b> tracking space の y=0 は
+        /// <c>OVRManager._trackingOriginType = FloorLevel</c> による<b>起動時の基準</b>であり、
+        /// MRUK が返す床アンカーの y と一致する保証が無い。以前はここで 0 に落としていたため、
+        /// 床が y=0 に無い部屋でブロックの置ける面が現実の床より下になり、最初のブロックが沈んだ
+        /// （<c>findings.md</c> §30 / 不変条件 I47）。
+        /// </para>
+        /// <para>
+        /// <b>床が未検出なら 0。</b><see cref="FloorSurfaceService.Floor"/> は必ず非 null
+        /// （未検出なら <c>FloorRegion.Fallback</c> で <c>HeightMeters == 0</c>）なので、
+        /// フォールバック時は従来どおり tracking space の床を使う。
+        /// </para>
+        /// <para>
+        /// <b>目の解決は <see cref="ResolveEye"/> に寄せる。</b>同じ 3 段構え（<c>UIFollow</c> →
+        /// <c>CenterEyeAnchor</c> → <c>Camera.main</c>）を 2 か所に書くと、片方だけ直したときに
+        /// 「パネルは出るが原点が動かない」のような食い違いが生まれる。
+        /// </para>
+        /// </remarks>
         private Vector3 GetHeadPosition()
+        {
+            Transform eye = ResolveEye();
+            if (eye == null) return Vector3.zero;
+
+            Vector3 position = eye.position;
+
+            // 床の高さ（検出値）。service が未配線・未検出なら 0（tracking space の床）。
+            float floorHeight = _floorService?.Floor?.HeightMeters ?? 0f;
+
+            return new Vector3(position.x, floorHeight, position.z);
+        }
+
+        // 「目の前へ置く」だけのヘルパは削除した。パネルを出す経路は
+        // PlacePanelAvoidingOverlap（重なり回避を含む）に一本化している。
+        // 片方だけ残すと、新しいパネルを出したときに「そちらは重なってもよい」と
+        // 誤読される余地を作る（設計 03 §3.8.6 / 不変条件 I35）。
+
+        /// <summary>
+        /// 表示中のパネルと重ならない位置へ置く。設計 03 §3.8。
+        /// </summary>
+        /// <param name="panel">置くパネル。</param>
+        /// <param name="preferredDistance">希望距離（m）。</param>
+        /// <param name="preferredYawOffsetDegrees">希望の水平オフセット（度）。</param>
+        /// <remarks>
+        /// <para>
+        /// <b>「新しく出すとき」だけ呼ぶ。</b><see cref="UIFollow"/> の追従（0.5 秒ごと）からは
+        /// 呼ばない。追従に重なり回避を入れると、首を振るたびにパネルが左右へ飛ぶ（不変条件 I39）。
+        /// </para>
+        /// <para>
+        /// <b>フォールバックでも必ず置く。</b>どの候補も重なるときは希望位置に置き、警告を 1 回だけ出す。
+        /// 「重なるが読める」＞「出ない」（<c>wants.md</c> は確認を<b>表示する</b>ことを求める）。
+        /// </para>
+        /// <para>
+        /// <b>パネル自身は <see cref="CollectOccupiedSlots"/> から除く。</b>除かないと、
+        /// 既に置いてある自分の位置と必ず重なって常にフォールバックする。
+        /// </para>
+        /// </remarks>
+        private void PlacePanelAvoidingOverlap(
+            PanelView panel,
+            float preferredDistance,
+            float preferredYawOffsetDegrees = 0f)
+        {
+            Transform eye = ResolveEye();
+            if (eye == null || panel == null) return;
+
+            IReadOnlyList<PanelSlot> occupied = CollectOccupiedSlots(panel);
+
+            PanelSlotPlanner.Result result = PanelSlotPlanner.Resolve(
+                eye.position,
+                eye.forward,
+                panel.WorldWidthMeters,
+                panel.WorldHeightMeters,
+                preferredDistance,
+                preferredYawOffsetDegrees,
+                occupied);
+
+            panel.transform.position = result.Chosen.Position;
+            panel.transform.rotation = result.Chosen.Rotation;
+
+            if (result.FallbackUsed && _logOperations)
+            {
+                Debug.LogWarning(
+                    $"[MROCKS] パネル '{panel.name}' を重ならない位置に置けませんでした。" +
+                    $" '{result.OverlappedWith}' と重なります。");
+            }
+        }
+
+        /// <summary>表示中のパネルの視角矩形を集める（置こうとしているパネル自身は除く）。</summary>
+        /// <remarks>
+        /// <b><see cref="StatusBanner"/> は含めない（不変条件 I38）。</b>トーストは視界下に短時間出る
+        /// もので、確認ダイアログと重なって当然。含めると、トーストのせいで確認が左右へ飛ぶ。
+        /// 設計 03 §3.8.8 の通り「偶然の上下角で外れる」に頼らず<b>明示的に除外</b>する。
+        /// </remarks>
+        private IReadOnlyList<PanelSlot> CollectOccupiedSlots(PanelView exclude)
+        {
+            var slots = new List<PanelSlot>(4);
+
+            Transform eye = ResolveEye();
+            if (eye == null) return slots;
+
+            void Add(PanelView p)
+            {
+                if (p == null || p == exclude || !p.IsVisible) return;
+
+                slots.Add(PanelSlot.Create(
+                    p.name,
+                    eye.position,
+                    eye.forward,
+                    p.transform.position,
+                    p.WorldWidthMeters,
+                    p.WorldHeightMeters));
+            }
+
+            Add(_startupPanel);
+            Add(_palettePanel);
+            Add(_toolPanel);
+            Add(_confirmDialog);
+
+            return slots;
+        }
+
+        /// <summary>
+        /// 目（<c>CenterEyeAnchor</c>）を解決する。<b>見つからなければ <c>null</c></b>（例外は投げない）。
+        /// </summary>
+        /// <remarks>
+        /// <b>3 段構え:</b><see cref="UIFollow"/>（シーンで配線済み）→ <c>CenterEyeAnchor</c>（Quest の
+        /// 固定構成。設計 01 §6）→ <see cref="Camera.main"/>。パネル配置は目が無いと成立しないので、
+        /// 呼び出し側は <c>null</c> を必ず確認する。
+        /// </remarks>
+        private Transform ResolveEye()
         {
             Transform eye = _uiFollow != null ? _uiFollow.Eye : null;
 
@@ -1132,29 +1495,7 @@ namespace Mrocks.App.Bootstrap
 
             if (eye == null && Camera.main != null) eye = Camera.main.transform;
 
-            if (eye == null) return Vector3.zero;
-
-            Vector3 position = eye.position;
-
-            // 床は tracking space の y=0（FloorLevel）。頭の XZ を床へ落とす（GridFrame.AtFeet）。
-            return new Vector3(position.x, 0f, position.z);
-        }
-
-        private void PlaceInFront(PanelView panel, float distance)
-        {
-            if (panel == null) return;
-
-            Transform eye = _uiFollow != null ? _uiFollow.Eye : null;
-
-            if (eye == null)
-            {
-                GameObject anchor = GameObject.Find("/OVRCameraRig/TrackingSpace/CenterEyeAnchor");
-                if (anchor != null) eye = anchor.transform;
-            }
-
-            if (eye == null) return;
-
-            panel.PlaceInFront(eye, distance);
+            return eye;
         }
 
         private void ShowToast(string message)
@@ -1182,6 +1523,84 @@ namespace Mrocks.App.Bootstrap
             if (_uiFollow == null) _uiFollow = FindAnyObjectByType<UIFollow>();
             if (_unsavedChangesWatcher == null) _unsavedChangesWatcher = FindAnyObjectByType<UnsavedChangesWatcher>();
             if (_inputFocusGate == null) _inputFocusGate = FindAnyObjectByType<InputFocusGate>();
+            if (_floorService == null) _floorService = FindAnyObjectByType<FloorSurfaceService>();
+        }
+
+        /// <summary>
+        /// 床を配線する。<b>床が無くても例外を投げない</b>（足下 ±10m で動く）。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>service が居ない場合は何もしない。</b><see cref="WorldRenderer.SetFloor"/> を
+        /// 直接呼ぶ経路は作らない（床の唯一の入口を service に保つ）。
+        /// </para>
+        /// <para>
+        /// <b>service の購読はここで張る。</b><c>AppRoot</c>（-450）が <c>FloorSurfaceService</c>（-420）より
+        /// 先に <c>Awake</c> を走らせるので、ここで <c>SetProvider</c> を呼べば
+        /// 起動直後の床が <see cref="WorldRenderer"/> に届く（設計 03 §1.6.7 の流れ）。
+        /// <b>取り直しは <see cref="RefreshFloor"/>（<c>Start</c>・原点再設定の直後）が行う。</b>
+        /// </para>
+        /// <para>
+        /// <b>Phase 19 の範囲ではトーストを出さない。</b>文言（<c>FloorStatusLabel</c>）は用意してあるが、
+        /// 起動直後のパネル配置（Phase 21）と競合しないよう、購読だけ張って保留する。
+        /// </para>
+        /// </remarks>
+        private void WireFloor()
+        {
+            if (_floorService == null) _floorService = FindAnyObjectByType<FloorSurfaceService>();
+            if (_floorService == null) return;
+
+            _floorService.FloorChanged += OnFloorChanged;
+            _floorService.NotifyRequested += OnFloorNotifyRequested;
+
+            // provider を service へ渡す（未設定なら service 側のフォールバックが働く）。
+            if (_floorProvider != null) _floorService.SetProvider(_floorProvider, null);
+
+            // 購読より前に配信済みの床を取りこぼさない（Awake の順序で先に配信され得る）。
+            // イベントに頼らず「今の床」を 1 回だけ流す。
+            if (_worldRenderer != null && _floorService.Floor != null)
+            {
+                _worldRenderer.SetFloor(_floorService.Floor);
+            }
+        }
+
+        /// <summary>床の購読を解除する（破棄された <see cref="MonoBehaviour"/> を呼ばないため）。</summary>
+        private void UnwireFloor()
+        {
+            if (_floorService == null) return;
+
+            _floorService.FloorChanged -= OnFloorChanged;
+            _floorService.NotifyRequested -= OnFloorNotifyRequested;
+            _floorService = null;
+        }
+
+        /// <summary>
+        /// 床が変わった。<b>グリッドへ渡す</b>（配置可否へは Phase 20 で配線する）。
+        /// </summary>
+        /// <remarks>
+        /// <b>例外を外へ出さない。</b>床はグリッドの見た目を変えるだけの情報で、
+        /// ここで投げると入力やパネルまで道連れになる。
+        /// </remarks>
+        private void OnFloorChanged(FloorRegion floor)
+        {
+            try
+            {
+                if (_worldRenderer != null) _worldRenderer.SetFloor(floor);
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogError(
+                    $"[MROCKS] AppRoot : 床の反映に失敗しました（グリッドは矩形のままになります）。\n" + e);
+            }
+
+            Log($"床を反映しました: {floor}");
+        }
+
+        /// <summary>床の状態のトースト要求。</summary>
+        private void OnFloorNotifyRequested(string message)
+        {
+            if (string.IsNullOrEmpty(message)) return;
+            ShowToast(message);
         }
 
         private void Log(string message)
@@ -1219,6 +1638,41 @@ namespace Mrocks.App.Bootstrap
 
             SetSession(session, _repository);
         }
+
+#if UNITY_EDITOR
+        /// <summary>
+        /// テスト用: 原点再設定の承認経路をそのまま走らせる（レビュー指摘 N-2）。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>なぜ <c>internal</c> で口を開けるか:</b><see cref="OnOriginResetApproved"/> は private で、
+        /// <see cref="AppRoot"/> は <see cref="MonoBehaviour"/> なので EditMode では <c>Awake</c> /
+        /// <c>Start</c> が走らず、購読（<c>_stateMachine.OriginResetApproved</c>）も張られない。
+        /// 状態機械のイベントを経由すると「テスト用の別経路」を呼ぶことになり、本番との差が出る。
+        /// <b>本番と同じこのメソッドを呼ぶ</b>（<c>ConfirmDecisionApplier</c> と同じ流儀）。
+        /// </para>
+        /// <para>
+        /// 呼ぶ前に <see cref="InjectForTest"/> でセッションを差し込み、
+        /// <see cref="FloorService"/> を配線しておくこと（どちらも null チェックで守られている）。
+        /// </para>
+        /// </remarks>
+        internal void InvokeOriginResetApprovedForTest() => OnOriginResetApproved();
+
+        /// <summary>
+        /// テスト用: 「Z 軸を正面に」の承認経路をそのまま走らせる（Phase 24）。
+        /// </summary>
+        /// <remarks>
+        /// <see cref="InvokeOriginResetApprovedForTest"/> と同じ理由で <c>internal</c> にしている。
+        /// 本番と同じ <see cref="ApplyYawAlign"/> を呼ぶ（テスト用の別実装を作らない）。
+        /// </remarks>
+        internal void InvokeYawAlignApprovedForTest() => OnYawAlignApproved();
+
+        /// <summary>テスト用: yaw 適用の本体を直接叩く（<see cref="RequestAlignYaw"/> の空ワールド経路）。</summary>
+        internal void ApplyYawAlignForTest() => ApplyYawAlign();
+
+        /// <summary>テスト用: 床の配信役を差し込む（シーンを組み立てずに <see cref="RefreshFloor"/> を観測する）。</summary>
+        internal void SetFloorServiceForTest(FloorSurfaceService service) => _floorService = service;
+#endif
 
         /// <summary>入力のゲートが開いているか（フォーカスあり）。</summary>
         /// <remarks>

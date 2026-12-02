@@ -592,7 +592,9 @@ namespace Mrocks.Tests.EditMode
             var world = SampleWorld();
             world.CreatedUtc = "2026-11-28T08:00:00Z";
             world.ModifiedUtc = "2026-11-28T08:00:00Z";
-            world.Blocks.Add(new BlockData(new Int3(0, -1, 0), new Int3(1, 1, 1), BlockColorId.Green, 100));
+
+            // ★Phase 23: 負の Cell.Y は有効になったので、仕様外は「サイズ 7」（D5）で作る。
+            world.Blocks.Add(new BlockData(new Int3(0, 0, 0), new Int3(7, 1, 1), BlockColorId.Green, 100));
 
             Assert.IsFalse(_repository.Save(world, out _), "仕様外ブロックで失敗する");
 
@@ -732,10 +734,45 @@ namespace Mrocks.Tests.EditMode
         public void Save_InvalidBlock_ReturnsFalse()
         {
             var world = SampleWorld();
-            world.Blocks.Add(new BlockData(new Int3(0, -1, 0), new Int3(1, 1, 1), BlockColorId.Green, 100));
+
+            // ★Phase 23: 負の Cell.Y は有効。仕様外は「サイズ 7」（D5）で作る（設計 04 §3.6 (b)）。
+            world.Blocks.Add(new BlockData(new Int3(0, 0, 0), new Int3(7, 1, 1), BlockColorId.Green, 100));
 
             Assert.IsFalse(_repository.Save(world, out string error), "仕様外のブロックは保存しない");
             StringAssert.Contains("invalid", error);
+        }
+
+        /// <summary>
+        /// <b>D31（Phase 23）:</b> <c>originMm.y</c> は <c>y = 0</c> 以外でも mm 整数として往復する。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>なぜ必要か:</b> <see cref="GridFrame"/>.Origin.y が「検出した床の高さ」になったので、
+        /// 保存・読込で y が落ちると<b>読み込み直後にブロックが沈む / 浮く</b>
+        /// （<c>findings.md</c> §30 の再発）。
+        /// </para>
+        /// <para>
+        /// <b>スキーマ変更が不要な理由（実測）:</b> <c>originMm</c> は元から <c>Vec3Int</c>（x/y/z）で、
+        /// <c>ToMillimeters</c> / <c>FromMillimeters</c> が 3 成分すべてを扱っている。
+        /// <c>HasValidStructure</c> も 3 成分を範囲検査している。
+        /// </para>
+        /// </remarks>
+        [Test]
+        public void OriginMmY_RoundTrip_IsExact()
+        {
+            var world = SampleWorld();
+            world.Frame = new GridFrame { Origin = new Vector3(0.5f, -0.183f, -1.0f), YawDegrees = 0f };
+
+            Assert.IsTrue(_repository.Save(world, out string error), error);
+
+            string json = File.ReadAllText(_repository.GetWorldPath(world.Id));
+            StringAssert.Contains("-183", json, "-0.183m は -183mm として保存される");
+
+            var loaded = _repository.Load(world.Id);
+            Assert.AreEqual(LoadStatus.Ok, loaded.Status, loaded.Message);
+            Assert.AreEqual(-0.183f, loaded.World.Frame.Origin.y, 1e-6f, "D31: y は mm 整数で往復する");
+            Assert.AreEqual(0.5f, loaded.World.Frame.Origin.x, 1e-6f);
+            Assert.AreEqual(-1.0f, loaded.World.Frame.Origin.z, 1e-6f);
         }
 
         [Test]

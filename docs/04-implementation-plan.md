@@ -2,6 +2,8 @@
 
 > **本書の状態:** Phase 8（設計書同期）で実装結果に合わせて更新済み。**Phase 10〜15（2026-11-30）の変更を反映済み。**
 > **T0〜T12 はすべて完了**（T12-3 の設計書更新は本作業）。実測のテスト数は §3 に記載（EditMode **477** / PlayMode **27**）。
+> **2026-12-01 追加（Phase 17 設計）:** §2.1 に **T20〜T24**（床検出 / グリッドのクリップ / 配置制限 / パネルの重なり回避）と
+> その依存グラフ、§3.2 に新規テストクラス、§5 に P36〜P43 の落とし穴。
 
 ---
 
@@ -387,6 +389,240 @@ unity command build status
 | T18 | 遮蔽 SOFT / HARD のメニュー切り替え | `ToolPanelView.OcclusionModeChanged` / `OcclusionModeLabel` / `AppRoot.SetOcclusionMode` |
 | T19 | `USE_SCENE` 権限の実行時要求 + 深度待ちの継続 | `ScenePermissionGate` / `DepthWaitScheduler` / `OcclusionGlobals` / `OcclusionDiagnostics` |
 
+---
+
+## 2.1 Phase 17（2026-12-01）— 床検出グリッド / 配置制限 / パネル重なりの設計
+
+**この設計で追加するタスク（T20〜T24）。上流から下流へ、依存の向きに並べる。**
+**すべて `docs/` の設計のみ。実装は Phase 18 / 19（`task_plan.md`）で行う。**
+
+### T20 — 床の抽象化と Quest 実装（1.5 日）
+
+**依存:** T5（`Platform.Abstractions` の流儀）/ T2（`Core/Grid`）
+
+| # | タスク | ファイル | 検証 |
+|---|---|---|---|
+| T20-1 | `FloorRegion`（ワールド座標の多角形・`ContainsXZ` / `ContainsCellFootprint` / `CountFootprintCornersInside` / `Fallback`） | `Core/Grid/FloorRegion.cs`（新規） | **EditMode** `FloorRegionTests`（D22〜D24） |
+| T20-2 | `PlacementReachability` + `PlacementRejection` | `Core/Grid/PlacementReachability.cs`（新規） | **EditMode** `PlacementReachabilityTests`（D25 / I31〜I34） |
+| T20-3 | `IFloorSurfaceProvider` / `FloorSurfaceSnapshot` / `FloorSurfaceStatus` | `Platform.Abstractions/`（3 ファイル新規） | **EditMode** 契約テスト（`FakeFloorSurfaceProvider`） |
+| T20-4 | `MrukFloorGeometryMapper`（MRUK 非依存の純関数） | `Platform.Quest/Floor/`（新規） | **EditMode** `MrukFloorGeometryMapperTests` |
+| T20-5 | `MrukFloorSelectionPlanner`（MRUK 非依存の判定順） | `Platform.Quest/Floor/`（新規） | **EditMode** `MrukFloorSelectionPlannerTests` |
+| T20-6 | `MrukFloorSurfaceProvider`（MRUK 依存・薄い層）。`EnableWorldLock = false` を `Start` で書く | `Platform.Quest/Floor/`（新規） | **PlayMode** `FloorProvider_SmokeTests`（例外 0 件） |
+| T20-7 | `MROCKS.Platform.Quest` の asmdef に `meta.xr.mrutilitykit` を追加。`MROCKS.Tests.EditMode` にも追加 | `*.asmdef` × 2 | `script recompile` + `test list` |
+| T20-8 | シーンに `MRUK.prefab` をインスタンス化（値を書き換えない） | `SampleScene.unity` | Play Mode で `MRUK.Instance != null` |
+
+**完了条件:** EditMode の `FloorRegionTests` / `PlacementReachabilityTests` / `MrukFloor*Tests` が全通過。
+PlayMode で `MRUK` があっても例外 0 件（`console get --level error`）。
+
+> **`meta.xr.mrutilitykit` を `manifest.json` に足さない。** 推移依存（`packages-lock.json` の depth 1）であり、
+> `AGENTS.md` の「推移依存に直接バージョン指定しない」に従う（`01` §2.2 の注記）。
+
+### T21 — グリッドのポリゴンクリップ（1.5 日）
+
+**依存:** T20-1（`FloorRegion`）/ T7（`GridLineSpec` / `GridMeshBuilder`）
+
+| # | タスク | ファイル | 検証 |
+|---|---|---|---|
+| T21-1 | `GridLineClipper.BuildClippedSegments` / `ClipScanLine` | `App/World/GridLineClipper.cs`（新規） | **EditMode** `GridLineClipperTests`（I42 / I43） |
+| T21-2 | `FloorPolygonFingerprint`（FNV-1a の指紋） | `App/World/GridLineClipper.cs` 内（新規・internal） | **EditMode** |
+| T21-3 | `GridLineRenderer.Rebuild(GridFrame, IReadOnlyList<Vector2>)` を追加し、**指紋が変わったときだけ**メッシュを作り直す | `App/World/GridLineRenderer.cs` | **EditMode** `GridLineRendererTests` に 2 件追加（I41） |
+| T21-4 | `FloorSurfaceService`（provider 保持 + `Changed` 購読 + トースト理由） | `App/World/FloorSurfaceService.cs`（新規） | **EditMode** `FloorSurfaceServiceTests` |
+| T21-5 | `FloorStatusLabel`（文言の集約） | `App/UI/FloorStatusLabel.cs`（新規） | **EditMode** |
+| T21-6 | `WorldRenderer.Render` から `GridLineRenderer.Rebuild(frame, floor)` を呼ぶ（`ApplyFrameDecorations` の隔離は維持） | `App/World/WorldRenderer.cs` | **EditMode** `WorldRendererTests`（既存 18 件 + 2 件） |
+| T21-7 | `AppRoot` に `IFloorSurfaceProvider` のシリアライズ参照と `FloorProvider` プロパティを足し、`Start` で `RefreshNow()` | `App/Bootstrap/AppRoot.cs` | **PlayMode** `SceneSmokeTests.PlatformImplementations_AreResolved` を拡張 |
+
+**完了条件:** EditMode で「狭い床 → 0 本」「凸でない床 → 内側の区間だけ」「原点再設定 → メッシュを作り直さない」が通る。
+
+### T22 — 配置可否の組み込み（1 日）
+
+**依存:** T20-2（`PlacementReachability`）/ T21-4（`FloorSurfaceService`）
+
+| # | タスク | ファイル | 検証 |
+|---|---|---|---|
+| T22-1 | `PlacementTargetKind.NotPlaceable` を追加（`Air` は残すが生成しない） / `PlacementTarget` に `Rejection` を追加（**オプション引数**） | `App/Interaction/BlockPlacementPlanner.cs` | **EditMode** `BlockPlacementTests` の書き換え（§`03` §1.6.6.5） |
+| T22-2 | `Resolve` に `floor` / `blocks` を足し、セル確定後に `PlacementReachability` を呼ぶ | 同上 | **EditMode**（`floor == null` の後方互換を固定） |
+| T22-3 | `PlacementRejectionLabel`（文言の集約） | `App/UI/PlacementRejectionLabel.cs`（新規） | **EditMode** |
+| T22-4 | `BlockPlacementController` の `Air` 分岐を削除し、`IsBlockedByRule` のプレビュー抑止 + トリガー時トーストを追加 | `App/Interaction/BlockPlacementController.cs` | **PlayMode** `PlacementPlayModeTests` の書き換え |
+| T22-5 | `BlockPlacementController` に `Floor` / `Blocks` の供給口（`FloorSurfaceService` / `WorldSession` から） | 同上 | **PlayMode** |
+| T22-6 | `BlockPreviewVisual.Show(...)` の既定経路が `floor` を渡すようにする | `App/Interaction/BlockPreviewVisual.cs` | **EditMode** `BlockPreviewVisualTests`（21 件の回帰） |
+
+**完了目標:** 「空中に置ける」経路がゼロになる（`Air` を生成するコードが 0 件）。**`grep -rn "PlacementTargetKind.Air" Runtime/` が 0 件**（enum 定義を除く）。
+
+### T23 — パネルの重なり回避（1 日）
+
+**依存:** T8（`PanelView` / `PanelPlacement`）
+
+| # | タスク | ファイル | 検証 |
+|---|---|---|---|
+| T23-1 | `PanelSlot`（視角矩形 + `Overlaps`） | `App/UI/PanelSlot.cs`（新規） | **EditMode** `PanelSlotTests`（8 件） |
+| T23-2 | `PanelSlotPlanner`（候補生成順 + 選択規則 + フォールバック） | `App/UI/PanelSlotPlanner.cs`（新規） | **EditMode** `PanelSlotPlannerTests`（12 件） |
+| T23-3 | `PanelView.WorldWidthMeters` / `WorldHeightMeters` | `App/UI/PanelView.cs` | **EditMode** `PanelSlotTests` |
+| T23-4 | `AppRoot.PlacePanelAvoidingOverlap` / `CollectOccupiedSlots` / `ResolveEye` | `App/Bootstrap/AppRoot.cs` | **PlayMode** `SceneSmokeTests.RestoreAutosaveDialog_DoesNotOverlapStartupPanel` |
+| T23-5 | `OnConfirmRequested` の `PlaceInFront(_confirmDialog, 0.7f)` を `PlacePanelAvoidingOverlap` に置き換える | 同上 | 同上 |
+
+**完了条件:** 起動時に `StartupPanel` と復元確認、編集モードで `ToolPanel` と終了確認が出る場面で、
+`PanelSlot.Overlaps` が false になる（PlayMode で 2 件）。
+
+> **`UIFollow` には触らない**（I39）。`StatusBanner` も対象外（I38）。**`PanelPlacementTests` の 13 件は 1 件も変えない。**
+
+### T24 — 統合と検証（1 日）
+
+| # | タスク | 検証 |
+|---|---|---|
+| T24-1 | `unity command test run --mode editor` が exit 0 | 新規テスト + 既存の回帰 |
+| T24-2 | `unity command test run --mode playmode --async-tests` + `test status` が exit 0 | — |
+| T24-3 | Play Mode で `console get --level error` が既知の Depth 2 件のみ | — |
+| T24-4 | `capture game_view` で「床に沿ったグリッド」「床の外に出ない線」「重ならないパネル」を目視 | Simulator（`MRUK` の Prefab データソース） |
+| T24-5 | `unity command build run --profile-name "Meta Quest" --confirm` が `Succeeded` | `meta.xr.mrutilitykit` の参照追加後もビルドが通ること |
+| T24-6 | `code-reviewer` にレビューを依頼 | Phase 20 |
+
+**完了条件:** §6 の DoD を満たす。
+
+### T25 — 不具合修正「床面が実際の床より下でブロックが沈む」（Phase 23・2026-12-01）
+
+**依存:** T2（`GridFrame` / `GridSnapper` / `GridRebase`）/ T20-1（`FloorRegion`）/ T21-4（`FloorSurfaceService`）
+
+**症状:** 「ブロックを置ける床面が実際の床より下になっていて、最初のブロックが沈む」（`findings.md` §30）。
+**原因:** `FloorRegion.HeightMeters` は取得されていたが、`GridFrame.Origin.y` をはじめ配置・描画の
+どこからも使われていなかった。4 か所が独立に `y = 0` をハードコードしていた。
+**設計:** `docs/02` §2.1.2 / §5.3、`docs/03` §1.6.8。
+
+**変更するファイル（依存順。上が先）:**
+
+| # | ファイル | 変更 | 理由 | 検証 |
+|---|---|---|---|---|
+| **T25-1** | `Runtime/Core/Grid/GridFrame.cs` | `HeightEpsilonMeters = 1e-3f` を追加 / `AtFeetOnFloor(Vector3 head, float floorHeightMeters, float yawDegrees = 0f)` を追加 / `SanitizeHeight` を private static で追加 / XML doc を「y = 検出した床の高さ」に更新。**`AtFeet` は変更しない** | 原点の高さを入れる唯一の入口を作る。既存 `AtFeet` の契約（y=0）はテストが固定しているので残す | **EditMode** `GridFrameHeightTests`（新規 3 件） |
+| **T25-2** | `Runtime/Core/Grid/GridRebase.cs` | `RebaseWorld` の `Vector3 normalizedOrigin = new Vector3(newOrigin.x, 0f, newOrigin.z);` を **`Sanitize(newOrigin)`（y を保持。非有限値だけ oldFrame.Origin.y へ落とす）** に変更。XML doc の「y は 0 に落とす」を削除。`CellDelta` / `Quantize` は**変更しない** | 原点再設定で床の高さを反映する（階段を上れる）。`CellDelta` は既に 3 軸対応 | **EditMode** `GridRebaseTests`（2 件追加 + 1 件書き換え） |
+| **T25-3** | `Runtime/App/Bootstrap/AppRoot.cs` | ① `GetHeadPosition()` の `return new Vector3(position.x, 0f, position.z);` を **`new Vector3(position.x, floorHeight, position.z)`**（`floorHeight = _floorService?.Floor?.HeightMeters ?? 0f`）に変更 ② 目線の解決を `ResolveEye()` に寄せる ③ `CreateNewWorld` の `GridFrame.AtFeet(head)` を **`GridFrame.AtFeetOnFloor(head, head.y)`** に変更 ④ XML doc を更新 | 本番経路に床の高さを流す。**`Origin` を書くのはこの 2 か所だけ**（I46） | **PlayMode** `SceneSmokeTests` に 1 件追加 / **EditMode** 既存の `OriginResetFloorRefreshTests` 5 件が無変更で通ること |
+| **T25-4** | `Runtime/Core/Model/BlockData.cs`（**`H12` 解決済み・採用**） | `IsValid()` から `&& Cell.Y >= 0` を外す（案 (ii)） | 階段を上って原点を再設定すると `Cell.Y < 0` が出る。外さないと `GridRebase` のクランプでワールドが壊れる（§`02` §5.6 例 7）。**2026-12-01 ユーザー決定: 負の `Cell.Y` を許可する**（`Cell` は整数のまま・`SizeCells` は 1..6 のまま・保存形式も v1 のまま。「床より下に置けない」は配置時の `clampToFloor` が担う） | **EditMode** `BlockDataTests` の書き換え 1 件 + 追加 2 件 |
+| **T25-5** | `docs/manual.md`（**コードではない**） | 「トラブル」に「ブロックが床から浮く / 沈む」→「原点を再設定してください」を 1 行 | `originMm.y != 0` を別の tracking space で開いたときの既知の制約（`DM10`） | レビュー |
+
+> **触らないファイル（明示）:** `GridSnapper.cs`（`clampToFloor` の実装は変えない。I49）、
+> `BlockPlacementPlanner.cs`（既に `frame.Origin.y` を使っている。I50）、
+> `WorldRenderPlanner.cs` / `WorldRenderer.cs` / `GridLineRenderer.cs` / `OriginMarkerRenderer.cs`
+> （`Origin` を足しているので自動追随）、`FloorRegion.cs`（`HeightMeters` は診断用のまま）、
+> `FloorSurfaceService.cs`（`Origin` を書かない。I46）、`WorldFileMapper.cs` / `WorldFileModel.cs`
+> （`originMm` は既に 3 成分）、`WorldSession.cs`（`Origin.y` を既にハッシュ）、
+> `Resources/` のシェーダ 4 本、`AndroidManifest.xml`、オクルージョン関連、入力・レイ調停、パネル関連。
+
+**完了条件:**
+- `GridFrame.Origin.y` が新規ワールドで検出した床の高さになる（`script eval` で実測）。
+- 原点再設定で `delta.Y != 0` が出る（床の高い場所へ移したとき）。
+- 保存 → 読込で `originMm.y` が往復する（`originMm.y != 0` で）。
+- **`grep -rn "0f, position.z\|newOrigin.x, 0f" Runtime/` が 0 件**（`y` を 0 に落とす箇所が消える）。
+- **`grep -rn "position.x, 0f" Runtime/` が 2 件**（`FloorSurfaceService.FeetPosition` L324 / `MrukFloorSurfaceProvider.FeetPosition` L446。
+  **フォールバック床の XZ を作る用途**なので**残してよい**が、コメントで「ここは `GridFrame` を作らない」と明記する。`AppRoot` L1239 は消える）。
+
+
+**依存グラフ（T25）:**
+
+```
+T25-1（GridFrame.AtFeetOnFloor）
+   ├─> T25-3（AppRoot.GetHeadPosition / CreateNewWorld）─> 統合検証
+   └─> （テストのみ）
+T25-2（GridRebase：y を保持）──> T25-3 ──> 統合検証
+T25-4（BlockData.IsValid）── **H12 解決済み（2026-12-01・負の Cell.Y を許可）**。T25-2 と独立に実装できる
+                              （T25-2 の「クランプで運用」は不要になった）
+```
+
+### T26 — 「Z 軸を HMD の向きに平行にするボタン」（Phase 24・2026-12-02）
+
+**要求:** 「座標軸の向きについて、Z軸をHMDが向いている方向と平行にするボタンを追加してください。」
+**設計:** `docs/02` §2.5、`docs/03` §3.4 / §3.9。
+**前提（実測・`findings.md` §31.2）:** `GridFrame.YawDegrees` の仕組みは既に全部ある。
+`WorldToLocal` / `LocalToWorld` / `CellMinToWorld` / `CellCenterToWorld` / `GridLineRenderer` /
+`OriginMarkerRenderer` / `WorldRenderPlanner` / `BlockViewPool` / `BlockPreviewVisual` /
+`DeleteHighlightPlanner` が**すべて `frame.YawDegrees` を見ている**。
+`WorldFileMapper` も `yawDegrees` を往復する（**`schemaVersion = 1` のまま**）。
+**MVP では 0 固定なだけ。**
+
+**ユーザー決定（2026-12-02・変更不可）:**
+
+| 論点 | 決定 |
+|---|---|
+| 既存ブロック | **セル座標を保持する**（`BlockData.Cell` を一切変えない。**見た目ではブロックが回転して動く**） |
+| ボタンの場所 | **`ToolPanel`**（「原点を再設定」の隣） |
+
+**変更するファイル（依存順。上が先）:**
+
+| # | ファイル | 変更 | 理由 | 検証 |
+|---|---|---|---|---|
+| **T26-1** | `Runtime/Core/Grid/GridYaw.cs`（**新規**） | `MaxTiltFromHorizontalDegrees = 80f` / `SameYawEpsilonDegrees = 0.1f` / `MinimumHorizontalSqrMagnitude` / `TryFromForward` / `FromForward` / `Normalize` / `DeltaDegrees` / `IsSameYaw` / `AlignWorld` / `enum YawAlignOutcome` を `02` §2.5.2 のとおり実装 | 純ロジックを `MonoBehaviour` に埋めない（EditMode で固定する）。**`Blocks` を触らないことが「セル保持」の実装**（§2.5.5） | **EditMode** `GridYawTests`（新規・下記 §3.7） |
+| **T26-2** | `Runtime/App/World/GridLineRenderer.cs` | `private float _builtYawDegrees;` を追加。`RebuildInternal` の作り直し条件に `yawChanged` を足す（**ポリゴンがあるときだけ**）。`_builtYawDegrees` は**作り直したときだけ**更新 | **`02` §2.5.7 のバグ。** 現状は床ポリゴンがあると yaw 変更でクリップ形状が古いまま残り、グリッドが現実の床からずれる | **EditMode** `GridLineRendererTests`（既存 1 件の書き換え + 新規 2 件） |
+| **T26-3** | `Runtime/Core/Session/AppStateMachine.cs` | `ConfirmReason.AlignYaw` を追加 / `event Action YawAlignApproved` / `RequestAlignYaw()`（`CanRun(WorldEditing)`）/ `ApproveAlignYaw()`（`Modal == AlignYaw` を確認 → `CloseConfirm()` → 発火） | `ResetOrigin` と同型にする。`WorldSession` を持たない方針を崩さない | **EditMode** `ConfirmResponseMatrixTests.EnumCounts_MatchTheExpectedTable` を **4 → 5** に更新 |
+| **T26-4** | `Runtime/App/UI/ConfirmResponse.cs` | `ConfirmDecisionKind.ApproveAlignYaw = 7` / `Resolve` に `AlignYaw` 節（`Primary → ApproveAlignYaw`、他は `None`） | 対応表を 1 か所に保つ（B-1 の再発防止） | **EditMode** `ConfirmResponseMatrixTests` の表に 1 行追加 |
+| **T26-5** | `Runtime/App/UI/ConfirmDecisionApplier.cs` | `Execute` の switch に `ApproveAlignYaw => ApproveAlignYaw(machine)` + private メソッド | 同上 | 同上 |
+| **T26-6** | `Runtime/App/UI/ConfirmDialogView.cs` | `HasSecondaryButton`（`false`）/ `PrimaryLabelFor`（`"実行"`）/ `SecondaryLabelFor`（未使用だが網羅のため `"保存せずに終了"`）/ `MessageFor`（`03` §5.6 の文言） | 網羅 switch を埋める（**書き忘れると CS8509 で止まる**） | **EditMode** `ConfirmDialogTests` に 2 件追加 |
+| **T26-7** | `Runtime/App/UI/ToolPanelView.cs` | `event Action YawAlignRequested` / `BuildUi` に `"Z 軸を正面に"` ボタンを **`top = 226`** で追加（`03` §3.4 の `top` 表）。以降のボタンは `+62` シフト | ボタンを出す | **EditMode** `OcclusionModeToggleTests.Panel_KeepsExistingElements` に `"YawAlignButton"` を追加 |
+| **T26-8** | `Runtime/App/Bootstrap/AppRoot.cs` | ① `_toolPanel.YawAlignRequested += RequestAlignYaw;`（**購読と解除の両方**）② `public void RequestAlignYaw()`（`BlockCount == 0` なら即適用、それ以外は状態機械へ）③ `_stateMachine.YawAlignApproved += OnYawAlignApproved;` ④ `ApplyYawAlign()`（`03` §3.9.1 の手順 1〜5） | 配線と副作用 | **PlayMode** `YawAlignFlowTests`（新規・下記 §3.3） |
+| **T26-9** | `docs/manual.md`（**コードではない**） | §5 のツールパネル表に 1 行追加 + §5 に「Z 軸を正面に」の節（何が起きるか） | 利用者が「ブロックが回る」ことを事前に知れるようにする | レビュー |
+
+> **触らないファイル（明示）:**
+> `GridRebase.cs`（`RebaseCell` の yaw 拒否を**維持**。`RebaseWorld` も変えない。I56）、
+> `GridFrame.cs`（`YawDegrees` フィールドは既にある。**doc コメントの「0 固定」を直すだけ**）、
+> `WorldFileMapper.cs` / `WorldFileModel.cs`（`yawDegrees` は既に往復する。**v1 のまま**）、
+> `WorldSession.cs`（`YawDegrees` は既に指紋に含まれる）、
+> `WorldRenderPlanner.cs` / `WorldRenderer.cs` / `OriginMarkerRenderer.cs` / `BlockViewPool.cs` /
+> `BlockPreviewVisual.cs` / `DeleteHighlightPlanner.cs`（**既に `frame.YawDegrees` を使っている**）、
+> `GridLineClipper.cs`（**アルゴリズムは変えない**。I43）、
+> `BlockRayRouter.cs` / `BlockRaySelector.cs` / `IsdkBlockRaySource.cs`（入力・レイ調停）、
+> `PanelSlot.cs` / `PanelSlotPlanner.cs`（パネルの重なり回避）、
+> `GridFrame.AtFeetOnFloor` / `GridSnapper`（床の高さ。Phase 23 で完成）、
+> `Resources/` のシェーダ 4 本、`GraphicsSettings`、`AndroidManifest.xml`、オクルージョン関連一式。
+
+**完了条件:**
+- 向いている方向へ Z 軸が合う（`Quaternion.Euler(0, yaw, 0) * Vector3.forward ≈ 水平 forward`）。
+- **`BlockData.Cell` が 1 つも変わらない**（前後で `Cell` の列を比較して完全一致）。
+- `Frame.Origin` が 1mm も変わらない。
+- 既に同じ向きなら `IsDirty` が変わらない（`NotifyWorldMutated` を呼ばない）。
+- 真上・真下を向いて押しても `YawDegrees` が変わらない。
+- **床が検出されている環境で yaw を変えても、グリッドが現実の床からずれない**（T26-2）。
+- 保存 → 読込で `yawDegrees` が往復し、**次回も同じ向きで開ける**。
+- 軸合わせ → 原点再設定 → 軸合わせ が**すべて成功する**（`RebaseCell` が例外を投げない）。
+
+**依存グラフ（T26）:**
+
+```
+T26-1（GridYaw：純ロジック）──┬─> T26-8（AppRoot の配線と適用）──> 統合検証
+                              └─> （テストのみ）
+T26-3（ConfirmReason）─> T26-4（Planner）─> T26-5（Applier）
+                      └─> T26-6（Dialog 文言）─> T26-7（ToolPanel ボタン）─> T26-8
+T26-2（GridLineRenderer の yaw 再生成）──> 統合検証（T26-8 と独立に直せる・先に直す）
+```
+
+> **実装順序の推奨:** **T26-2 を最初に直す。** 現状の `GridLineRenderer` は
+> 「yaw を変えてもクリップ形状を作り直さない」ので、T26-8 を先に入れると
+> **「yaw を変えるとグリッドが床からずれる」不具合が一瞬だけ製品状態になる**。
+> また T26-2 は他のタスクに依存しない（`02` §2.5.7）。
+
+---
+
+### 依存グラフ（T20〜T24）
+
+
+```
+T2（Core/Grid）──┬─> T20-1（FloorRegion）─┬─> T20-2（PlacementReachability）─> T22
+                 │                        ├─> T21-1（GridLineClipper）──────> T21
+                 │                        └─> T20-4/5（Quest の純関数）
+                 │
+T5（Abstractions）─> T20-3（IFloorSurfaceProvider）─> T20-6（MrukFloorSurfaceProvider）─> T21-4（FloorSurfaceService）
+T7（GridLineSpec）──────────────────────────────────> T21-1
+
+T8（PanelView/PanelPlacement）─> T23-1（PanelSlot）─> T23-2（PanelSlotPlanner）─> T23-4/5（AppRoot）
+
+T20 ─┐
+T21 ─┼─> T24（統合）
+T22 ─┤
+T23 ─┘
+```
+
+**並列化可能:** T20-1 / T20-3 / T20-4 / T20-5 は互いに独立（`Core` と `Platform` の別レイヤ）。
+T23（パネル）は T20〜T22 と**完全に独立**して進められる（`FloorRegion` を参照しない）。
+
+**T20〜T24 の総工数:** 6〜7 人日。
+
+---
+
 **実装中に追加された設計外のタスク（記録）:**
 
 | 追加 | 理由 |
@@ -404,7 +640,7 @@ unity command build status
 
 ---
 
-### 依存グラフ（要約）
+### 依存グラフ（要約・T0〜T12 の実績）
 
 ```
 T0 ─┬─> T1 ─┬─> T2 ─┬─> T3 ─┬─> T4 ─┬─> T6 ──> T7 ──> T8 ─┬─> T9 ─┐
@@ -442,7 +678,8 @@ T0 ─┬─> T1 ─┬─> T2 ─┬─> T3 ─┬─> T4 ─┬─> T6 ──>
 | クラス | 件数 | 主な検証（D / I 番号は `02` §7 / `03` §7） |
 |---|---|---|
 | `AppStateMachineTests` | **36** | `01` §3.2 の遷移表 1 行 1 テスト + 不正遷移の無視 + `ResetOrigin` の拒否 |
-| `WorldRepositoryTests` | **32** | D7 / D9 / D10 / D15 / D20 / D21。原子的書き込みの全失敗経路（`Save_ReplaceAndPromoteBothFail_OldFileSurvives` / `Save_UnrecoverableFailure_KeepsTmpAsLastCopy`）、`Save_Failure_DoesNotStampTimestamps`、`NewWorldId_*`、`Paths_AreUnderRootDirectory` |
+| `WorldRepositoryTests` | **32** → **33**（Phase 23 で +1） | D7 / D9 / D10 / D15 / D20 / D21 / **D31**。原子的書き込みの全失敗経路（`Save_ReplaceAndPromoteBothFail_OldFileSurvives` / `Save_UnrecoverableFailure_KeepsTmpAsLastCopy`）、`Save_Failure_DoesNotStampTimestamps`、`NewWorldId_*`、`Paths_AreUnderRootDirectory`、**`OriginMmY_RoundTrip_IsExact`** |
+
 | `GridLineRendererTests` | **32** | `GridSpec_DisplayLineStep_IsQuarterMeter` / `GridSpec_DisplayRange_IsTenMeters` / `GridLineSpec_Total_IsOneHundredSixtyTwo` / `MajorAndMinor_AddUpToTotal` / `ContainsNoVerticalLines` / `AllSegments_AreOnFloorPlane` / `DefaultsToRibbonTopology` / `UsesSeparateMaterialsForMajorAndMinor` / `SetVisible_DoesNotRebuildMesh` |
 | `BlockPlacementTests` | **24** | `Resolve` のフォールバック / **`Resolve_BlockTopFace_PlacesOneCellAbove`（積み上げ）** / `FacingNormal` 反転 / **`Resolve_DeleteMode_*`** / `TriggerOverUI_DoesNotAddBlock` |
 | `BlockPreviewVisualTests` | **21** | 持ち手 30cm / **原寸の 1/10** / 配置プレビューが**設定された透明度**を使う（`[TestCase(100/50/0)]`） / 発光輪郭 / `MrocksPreview` レイヤ / 非表示規則 |
@@ -451,13 +688,17 @@ T0 ─┬─> T1 ─┬─> T2 ─┬─> T3 ─┬─> T4 ─┬─> T6 ──>
 | `DepthWaitSchedulerTests` | **18** | ポーリング間隔 0.1 → 0.5 → 2 秒、**タイムアウトしても `Mode` を `Off` にしない**、遅れて届いたら遮蔽が有効になる（`EnvironmentDepthProviderWaitPolicyTests` を含む） |
 | `DeleteHighlightTests` | **18** | 赤球ポインタの位置・直径 2cm / 赤い輪郭 1.05 倍 / `Place` モードでは必ず `Hidden` / 最小帯幅 4mm（`[TestCase]` 5 個を含む） |
 | `WorldSessionTests` | **17** | 指紋方式、D18（参照共有しない）、`BeginRestored` 系は `AutosaveRestoreTests` 側 |
-| `WorldFileMapperTests` | **16** | D7 / D8 / D9、mm 往復、構造検証 |
-| `GridRebaseTests` | **16** | D11 / D12 / D13 / D14 / D16 / D17。`SnapEpsilon` の共有、`RebaseWorld` |
+| `WorldFileMapperTests` | **16** → **17**（Phase 23 で +1） | D7 / D8 / D9、mm 往復、構造検証、**D31（`ToMillimeters_PreservesY`）** |
+
+| `GridRebaseTests` | **16** → **19**（Phase 23 で +3、うち 1 件は改名） | D11 / D12 / **D13** / D14 / D16 / D17 / **D30**。`SnapEpsilon` の共有、`RebaseWorld`、**`Origin.y` を保持する（`RebaseWorld_KeepsOriginY` / `RebaseWorld_VerticalMove_ProducesDeltaY` / `RebaseWorld_NonFiniteY_FallsBackToOldY`）** |
+
+
 | `ShaderResolutionRegressionTests` | **14** | **`Resources/` の 4 シェーダが解決できること** / シェーダ不在時に `Create` が `null` を返して**例外を投げない**こと / フォールバックが `MROCKS/Unlit` であること / `BlockMaterials` の定数が実ファイル名と一致すること |
 | `PanelPlacementTests` | **13** | 距離 / yOffset / 水平維持 / 60° 判定 / `NeedsRepositionByPosition` |
 | `AutosaveRestoreTests` | **13** | W7（`RequestRestoreAutosave` / `Approve` / `Decline` / `BeginRestored` / 文言の虚偽禁止） |
 | `ScenePermissionGateTests` | **12** | I26。`Unknown → Requesting → Granted / Denied` / 二重要求しない / `Poll` が `Granted` を優先（`Denied` から復帰）/ 30 秒タイムアウト |
-| `GridSnapperTests` | **12** | `02` §5.6 の例 1・例 2 + D17（yaw 90 で 1 セル手前に落ちない） |
+| `GridSnapperTests` | **12** → **14**（Phase 23 で +2） | `02` §5.6 の例 1・例 2 + D17（yaw 90 で 1 セル手前に落ちない）+ **D29（`Origin.y != 0` のクランプ）** |
+
 | `BlockDataTests` | **12** | D4 / D5 / D6 / D8 + `Clone_IsIndependent` + `Int3` 等価 |
 | `OcclusionProviderContractTests` | **11** | I7 / I8（`FakeOcclusionProvider`） |
 | `IsdkBlockRaySourceTests` | **11** | I1 / I6。購読・解除・トリガー消費（`TriggerLatch`） |
@@ -476,6 +717,8 @@ T0 ─┬─> T1 ─┬─> T2 ─┬─> T3 ─┬─> T4 ─┬─> T6 ──>
 | `PaletteSpecTests` | **5** | 9 色の hex が parse 可能 / 重複なし / 日本語名あり |
 | `OcclusionShaderKeywordTests` | **4** | SDK の `SOFT_OCCLUSION` / `HARD_OCCLUSION` キーワード名と `OcclusionShadersMode` enum を**直接**検証（写し間違い防止） |
 | `ConfirmDecisionCentralizationTests` | **2** | **ソース走査**: `Runtime/` で状態機械の確認メソッドを直接呼ぶのは `ConfirmDecisionApplier` だけ |
+| **`GridFrameHeightTests`**（**新規・Phase 23**） | **5** | **D27 / D28 / I47**。`AtFeetOnFloor` が床の高さを入れる / XZ は頭 / 非有限値は 0 / `AtFeet` は y=0 のまま / `Default` は `(0,0,0)` |
+
 
 **合計: 36+32+32+24+21+19+18+18+18+17+16+16+14+13+13+12+12+12+11+11+10+10+10+10+9+9+8+8+8+7+6+6+5+4+2 = 477 件 / 35 クラス。**
 
@@ -492,6 +735,219 @@ T0 ─┬─> T1 ─┬─> T2 ─┬─> T3 ─┬─> T4 ─┬─> T6 ──>
 > **`ConfirmResponseMatrixTests.EnumCounts_MatchTheExpectedTable` は enum 件数をハードコードで固定している。**
 > enum を足す正当な変更のときは**このテストも直す必要がある**（`csc.rsp` の CS8509 と二段構え）。
 
+### 3.2.1 Phase 17（T20〜T24）で追加するテスト（2026-12-01 設計）
+
+**既存の 477 件は変更しない（`BlockPlacementTests` の 1 件と `PlacementPlayModeTests` の 1 分岐を除く）。**
+
+| クラス（新規） | 層 | 件数の目安 | 固定する内容 |
+|---|---|---|---|
+| `FloorRegionTests` | EditMode | 14 | D22〜D24 / I44。境界上は内側 / 3 点未満は無効 / 非有限値を捨てる / `Fallback` が ±10m / `BoundsXZ` が輪郭の外接矩形 / `CountFootprintCornersInside` が 0〜4 を正しく返す |
+| `PlacementReachabilityTests` | EditMode | 18 | D25 / I31〜I34。床の内側 / 面で接する 6 方向 / 辺・頂点だけは拒否 / はみ出し / 重なり / `floor == null` は全拒否 |
+| **`GridFrameHeightTests`**（Phase 23・新規） | EditMode | 5 | **D27 / D28 / I47**。`AtFeetOnFloor` が床の高さを入れる / XZ は頭 / 非有限値は 0 / `AtFeet` は y=0 のまま / `Default` は `(0,0,0)`。**詳細は §3.6 (a)** |
+
+| `GridLineClipperTests` | EditMode | 16 | I42 / I43。凸ポリゴンで内側だけ / 凹ポリゴンで 2 区間 / 狭い床で 0 本 / 主線と補助線の区別 / 頂点を通る走査線 / 1mm 未満を捨てる |
+| `GridLineRendererTests`（既存に追加） | EditMode | +2 | I41。ポリゴンが変わったら `BuildCount` が増える / 原点だけなら増えない |
+| `FloorSurfaceServiceTests` | EditMode | 10 | I45。初回だけトースト / `Detected` 復帰で「検出しました」/ provider 未設定でもフォールバック |
+| `MrukFloorGeometryMapperTests` | EditMode | 6 | `PlaneBoundary2D` → `FloorRegion` の変換（`Vector2[]` + `Transform` だけ） |
+| `MrukFloorSelectionPlannerTests` | EditMode | 12 | 判定順 0〜5（MRUK 非依存）: 未初期化 / 部屋なし / 床なし / 2 点 / 複数床のうち足元を含むもの |
+| `PanelSlotTests` | EditMode | 8 | 視角の計算 / `Overlaps` の境界 / 真後ろは重ならない / 幅 0 で例外なし |
+| `PanelSlotPlannerTests` | EditMode | 12 | I35〜I37 / I40。Phase 1〜3 の順序 / フォールバック / 候補の順序 |
+| `FloorProvider_SmokeTests` | PlayMode | 2 | `IsSupported == false` でも例外 0 件 / `EnableWorldLock` が false になっている |
+| `SceneSmokeTests`（既存に追加） | PlayMode | +3 | `GridRoot_Mesh_IsFloorOnly_WhenFloorUnavailable` / `GridRoot_Mesh_IsClipped_InsideFloorPolygon` / `RestoreAutosaveDialog_DoesNotOverlapStartupPanel` |
+| `SceneSmokeTests`（既存に追加・Phase 23） | PlayMode | +1 | **`Frame_OriginY_MatchesDetectedFloorHeight`**（I47 / §3.6 (a)） |
+
+
+**合計見込み: EditMode 477 → 約 575 / PlayMode 27 → 約 32。** 実績は `unity command test list` で確認する
+（`grep -c "\[Test\]"` の数字を書かない。`04` §3.2 の注記）。
+
+**書き換える既存テスト（2 件）:**
+
+| ファイル | テスト | 変更 |
+|---|---|---|
+| `Assets/Mrocks/Tests/EditMode/BlockPlacementTests.cs` | `Resolve_FallsBackToAir_WhenRayPointsUpward` | **`Resolve_NoHitNoFloorIntersection_ReturnsNone` に改名し、`Kind == None` を期待する**（`Air` 廃止・§`03` §1.6.6.5） |
+| `Assets/Mrocks/Tests/PlayMode/PlacementPlayModeTests.cs` | `Placement_AddsOneBlock` の `else` 分岐（L122–133） | **`PlacementTargetKind.Air` の分岐を削除**し、`HasPlacement == false` なら `Assert.Fail` にする（テストは `FloorRegion.Fallback` を渡す） |
+
+**変更しないが注意するテスト:**
+
+| ファイル | 理由 |
+|---|---|
+| `Assets/Mrocks/Tests/EditMode/DeleteHighlightTests.cs` | `PlacementTarget` を直接組み立てている（L49）。**`PlacementRejection` はオプション引数**にするので変更不要 |
+| `Assets/Mrocks/Tests/EditMode/PanelPlacementTests.cs` | `PanelPlacement` のシグネチャを変えないので 13 件とも無変更 |
+| `Assets/Mrocks/Tests/EditMode/BlockPreviewVisualTests.cs` | 21 件。`Show(...)` のオーバーロードを変えない（`floor` が null でも従来どおり動く） |
+
+### 3.6 Phase 23（T25）で追加・変更するテスト（2026-12-01 実測で確定）
+
+**実測方法:** `grep -rn "AtFeet"` / `grep -rn "RebaseWorld"` / `grep -rn "Origin\.y"` /
+`grep -rn "originMm"` を `MROCKS/Assets/Mrocks/Tests/` に実行した（下表の「実測」列）。
+**`grep` の結果をそのまま書く。推測しない。**
+
+#### (a) 追加するテスト（新規クラス 1 本 + 既存クラスへの追加）
+
+| クラス | 層 | 件数 | ケース名 | 固定する内容 | 対応する D / I |
+|---|---|---|---|---|---|
+| **`GridFrameHeightTests`**（**新規ファイル**） | EditMode | 5 | `AtFeetOnFloor_UsesFloorHeight` | `AtFeetOnFloor(new Vector3(1.2f,1.47f,-0.7f), -0.18f)` → `Origin == (1.2, -0.18, -0.7)` | **D27** |
+| 同上 | | | `AtFeetOnFloor_KeepsXZFromHead` | XZ は頭の位置、Y は床の高さ（`head.y` を使わない） | D27 |
+| 同上 | | | `AtFeetOnFloor_NaN_FallsBackToZero` | `float.NaN` / `PositiveInfinity` → `Origin.y == 0`（例外を投げない） | D27 / I47 |
+| 同上 | | | `AtFeet_StillDropsY` | 既存 `AtFeet` は `y = 0` のまま（**`GridSnapperTests.Frame_AtFeet_DropsY` と同じ内容を新設クラスでも固定**し、`AtFeet` を誤って書き換えたら 2 か所で落ちる） | **D28** |
+| 同上 | | | `Default_IsZeroHeight` | `GridFrame.Default.Origin == Vector3.zero`（変えない） | D22 |
+| `GridRebaseTests`（既存に追加） | EditMode | 2 | `RebaseWorld_KeepsOriginY` | `RebaseWorld(world, new Vector3(0.30f, -0.18f, 0f))` → `world.Frame.Origin.y == -0.18f`（`0` に落ちない） | **D30** / **I48** |
+| 同上 | | | `RebaseWorld_VerticalMove_ProducesDeltaY` | 旧 `Origin.y = 0` / 新 `Origin.y = 1.5f` → `delta.Y == -3`、全ブロックのワールド位置は不変（§`02` §5.6 例 7） | D30 / I48 |
+| 同上 | | | `RebaseWorld_NonFiniteY_FallsBackToOldY` | `newOrigin.y = NaN` → `Origin.y` は旧値（防御） | I48 |
+| `GridSnapperTests`（既存に追加） | EditMode | 2 | `Snap_WithRaisedFloor_ClampsToFrameZero` | `frame.Origin.y = 0.80f`、hit `y = 0.70f` → `cell.Y == 0`（フレームローカル 0 にクランプ） | **D29** / **I49** |
+| 同上 | | | `Snap_BelowRaisedFloor_IsClampedToZero` | `frame.Origin.y = -0.18f`、hit `y = -0.20f` → `cell.Y == 0` | D29 / I49 |
+| `BlockPlacementTests`（既存に追加） | EditMode | 1 | `Resolve_FloorPlane_UsesFrameOriginY` | `frame.Origin.y = 0.80f`、`probe = Miss`、下向きレイ → `Point.y ≈ 0.80f`（`0f` ではない） | **I50** |
+| `WorldRepositoryTests`（既存に追加） | EditMode | 1 | `OriginMmY_RoundTrip_IsExact` | `Origin = (0.5f, -0.183f, -1.0f)` → 保存 → 読込で `y == -0.183f`（`-183mm`） | **D31** |
+| `WorldFileMapperTests`（既存に追加） | EditMode | 1 | `ToMillimeters_PreservesY` | `ToMillimeters(new Vector3(0f, -0.18f, 0f)).y == -180` | D31 |
+| `FloorSurfaceServiceTests`（既存に追加） | EditMode | 1 | `DetectedFloorHeight_DoesNotMutateFrame` | `HeightMeters = 0.8f` の床を配信しても `WorldRenderer.Frame.Origin.y` が変わらない（`FakeFloorSurfaceProvider` + `WorldRenderer` を組み立てる） | **D32** / **I46** |
+| `SceneSmokeTests`（既存に追加） | PlayMode | 1 | `Frame_OriginY_MatchesDetectedFloorHeight` | 起動後に `WorldEditing` へ入り、`session.World.Frame.Origin.y` が `FloorService.Floor.HeightMeters` と `1mm` 以内で一致 | I47 |
+
+**追加合計: EditMode +15 / PlayMode +1。**
+
+#### (b) 既存テストへの影響 — `grep` で実測した全件
+
+| ファイル | テスト | 実測（grep の結果） | 影響 | 対処 |
+|---|---|---|---|---|
+| `Tests/EditMode/GridSnapperTests.cs` L146–153 | `Frame_AtFeet_DropsY` | `GridFrame.AtFeet(...)` を直接呼ぶ**唯一のテスト** | **なし**（`AtFeet` は y=0 のまま） | **そのまま** |
+| `Tests/EditMode/GridRebaseTests.cs` L320–324 | `RebaseWorld_UpdatesOriginAndBlocks` | `RebaseWorld(world, new Vector3(0.30f, 1.65f, 0f))` → `Assert.AreEqual(0f, world.Frame.Origin.y, ...)` | **あり（破壊的）** | **書き換え:** 入力を `new Vector3(0.30f, 0f, 0f)` にし、`Origin.y == 0f` の assert を残す（`delta = (-1,0,0)` は変わらない）。**新設計の「y を保持する」は `RebaseWorld_KeepsOriginY` が固定する** |
+| `Tests/EditMode/GridRebaseTests.cs` L332–344 | `RebaseWorld_NoMove_ReturnsZeroDelta` | `FrameAt(1.0f, 2.0f)`（y=0）→ `RebaseWorld(world, new Vector3(1.0f, 1.6f, 2.0f))` → `delta == Zero` を assert | **あり（破壊的）** | **書き換え:** 入力の y を `0f` に揃える（`new Vector3(1.0f, 0f, 2.0f)`）。**`1.6f` は頭の高さ**であり新設計では床の高さを渡すので、`1.6f` のままだと `delta.Y = Quantize(0 - 1.6) = -3` になり落ちる |
+| `Tests/EditMode/GridRebaseTests.cs` L164–174 | `Rebase_DoesNotChangeCellY`（D13） | `FrameAt(0.9f, -1.3f)` → y=0 の新旧フレーム | **あり（意味が変わる）** | **改名 + 拡張:** `Rebase_ChangesCellYByDeltaY` にし、`[TestCase(0f, 0)]`（Y 不変）と `[TestCase(1.5f, -3)]`（Y が動く）の 2 ケースにする |
+| `Tests/EditMode/GridRebaseTests.cs` L16–17 | `FrameAt(x, z)` ヘルパ | `Origin = new Vector3(x, 0f, z)`（**y は常に 0**） | **なし**（ヘルパは据え置き） | **そのまま。** Y を渡すヘルパ `FrameAtY(x, y, z)` を**追加**（既存ヘルパは変えない） |
+| `Tests/EditMode/BlockPlacementTests.cs` L29 | `_frame = new GridFrame { Origin = Vector3.zero, ... }`（**24 件すべてが y=0**） | `Origin.y` を assert するテストは**0 件** | **なし** | **そのまま。** `Origin.y != 0` の経路は `Resolve_FloorPlane_UsesFrameOriginY`（追加）が固定 |
+| `Tests/EditMode/BlockPlacementTests.cs` L197–208 | `Resolve_ClampsToFloor` | `_frame` は y=0。`target.Cell.Y == 0` を assert | **なし**（`clampToFloor` の意味は変えない。§`02` §2.2） | **そのまま** |
+| `Tests/EditMode/WorldRepositoryTests.cs` L110 / L127 | `SaveAndLoad_RoundTrip` | `Origin = (1.234f, 0f, -2.5f)` → `Assert.AreEqual(0f, loaded.Frame.Origin.y, ...)` | **なし**（y=0 を往復するだけ。`originMm` は 3 成分なので通る） | **そのまま** |
+| `Tests/EditMode/WorldRepositoryTests.cs` L143–159 | `OriginMm_RoundTrip_IsExact` | `Origin = (0.001f, 0f, -0.123f)`。`x` / `z` の mm だけ assert | **なし** | **そのまま。** `y` 版は `OriginMmY_RoundTrip_IsExact`（追加） |
+| `Tests/EditMode/WorldRepositoryTests.cs` L85 / L135 / L172 / L180 / L281 / L302 / L331 | `originMm` を直接組み立てる fixture 7 箇所 | **すべて `y = 0` を明示** | **なし** | **そのまま** |
+| `Tests/EditMode/WorldSessionTests.cs` L270 | `NotifyWorldMutated_DetectsExternalChange` | `RebaseWorld(session.World, new Vector3(0.30f, 0f, 0f))` | **なし**（y=0 を渡す） | **そのまま** |
+| `Tests/EditMode/OriginResetFloorRefreshTests.cs` L42 / L89 / L213 | `Frame = GridFrame.Default` / `Apply(world, new Vector3(1f, 0f, 0f), ...)` | **すべて y=0**。`delta == (-2,0,0)` を assert | **なし** | **そのまま（5 件とも無変更で通る）** |
+| `Tests/PlayMode/OriginResetFlowTests.cs` L113–117 | `session.World.Frame = new GridFrame { Origin = (head.x+1.0f, 0f, head.z) }` | y=0 を明示。`delta` は `GridRebase.CellDelta` と比較しているので**期待値が自動で追随** | **なし**（比較が `CellDelta` 経由なので実装に追従する） | **そのまま。** ただし `AppRoot.GetHeadPosition` が返す `y` がシーンの床の高さになるため、`delta.Y` が 0 でない可能性がある。**`Assert.That(delta, Is.Not.EqualTo(Int3.Zero))` は `delta.Y != 0` でも満たすので通る** |
+| `Tests/EditMode/FloorRegionTests.cs` L135 / L204 | `Fallback` の `HeightMeters == 0` | `FloorRegion.Fallback` の高さは **0 のまま**（変更しない） | **なし** | **そのまま** |
+| `Tests/PlayMode/FloorProvider_SmokeTests.cs` L134 | フォールバックの `HeightMeters == 0` | 同上 | **なし** | **そのまま** |
+| `Tests/EditMode/FloorSurfaceProviderContractTests.cs` L63 | 同上 | 同上 | **なし** | **そのまま** |
+| `Tests/EditMode/MrukFloorGeometryMapperTests.cs` L110 | `floor.HeightMeters == 1.25f` | **`floorAnchor.position.y` を読む既存の正しい挙動** | **なし**（変更しない） | **そのまま** |
+| `Tests/EditMode/GridLineRendererTests.cs` L478 / L637 | `Origin = new Vector3(1.5f, 0f, -2.0f)` / `(1.5f, 0f, -2f)` | `go.transform.position == frame.Origin` を assert | **なし**（`Origin` をそのまま Transform に入れる既存挙動） | **そのまま** |
+| `Tests/EditMode/BlockDataTests.cs` L99–113 | `Cell_NegativeY_Is_Invalid`（D6） | `new Int3(0, -1, 0)` は無効 | **`H12` 解決済み** | **ユーザー決定: 負の `Cell.Y` を許可。** 「`SizeCells = 7`」等で「仕様外を拒否する」意図を保ったまま書き換える |
+| `Tests/EditMode/WorldSessionTests.cs` L165–175 | `InvalidBlock_IsRejected` | `new Int3(0, -1, 0)` を拒否することを assert | **`H12` 解決済み** | 同上（`SizeCells = 7` に差し替えれば**テストの意図は同じ**） |
+| `Tests/EditMode/WorldRepositoryTests.cs` L589–601 / L731–739 | `Save_ValidationFailure_DoesNotStampTimestamps` / `Save_InvalidBlock_ReturnsFalse` | `new Int3(0, -1, 0)` を含むブロックで保存が失敗することを assert | **`H12` 解決済み** | 同上（`SizeCells = 7` に差し替えれば**テストの意図は同じ**） |
+
+#### (c) `grep` で確認した「触らなくてよい」事実
+
+| 確認 | コマンド | 結果 |
+|---|---|---|
+| `AtFeet` を直接呼ぶテストは 1 件だけ | `grep -rn "AtFeet" Tests/` | **`GridSnapperTests.cs` L146 / L148 の 1 件のみ**（`FloorRegionTests.cs` L196 の `Fallback_IsTwentyMetersSquare_AtFeet` は**名前が似ているだけ**で `AtFeet` を呼んでいない） |
+| `AtFeet` を呼ぶ本番コードは 1 か所 | `grep -rn "AtFeet" Runtime/` | **`AppRoot.cs` L726 の 1 か所のみ**（+ 定義） |
+| `Origin.y == 0` を assert するテストは 3 件 | `grep -rn "Origin\.y" Tests/` | **`GridSnapperTests` L150 / `GridRebaseTests` L324 / `WorldRepositoryTests` L127 の 3 件**。上表のとおり `GridRebaseTests` L324 だけ書き換える |
+| `originMm` は 3 成分で往復する | `grep -rn "originMm" Tests/` + `WorldFileMapper.cs` L283–289 | **`Vec3Int { x, y, z }`。`ToMillimeters` が 3 成分すべてを書く。`FromMillimeters` が 3 成分すべてを読む** → **スキーマ変更不要** |
+| `GridRebase.CellDelta` は y も量子化する | `grep -n "Quantize" Runtime/Core/Grid/GridRebase.cs` | **L32 で `Quantize(d.y)` を呼んでいる**。変更不要 |
+| `WorldSession` の指紋は `Origin.y` を含む | `grep -n "Origin.y" Runtime/Core/Session/WorldSession.cs` | **L253 で `HashInt(hash, FloatToBits(world.Frame.Origin.y))`**。変更不要（`Origin.y` が変われば `IsDirty` になる = 正しい） |
+| `GridLineRenderer` は `Origin.y` を使っている | `grep -n "Origin.y" Runtime/App/World/GridLineRenderer.cs` | **L405 の `float height = _frame.Origin.y;` のみ**（ポリゴンのワールド→ローカル変換）。**Transform は L238 で `frame.Origin` をそのまま使う** → 自動追随 |
+| `BlockPlacementPlanner` は `Origin.y` を使っている | `grep -n "Origin.y" Runtime/App/Interaction/BlockPlacementPlanner.cs` | **L358 の `TryIntersectHorizontalPlane(ray, frame.Origin.y, ...)` のみ** → 自動追随 |
+| `Origin.y` を 0 に落としている本番コード | `grep -rn "\.x, 0f, .*\.z" Runtime/` | **`GridFrame.AtFeet`（L29）/ `GridRebase.RebaseWorld`（L69）/ `AppRoot.GetHeadPosition`（L1239）/ `FloorSurfaceService.FeetPosition`（L324）/ `MrukFloorSurfaceProvider.FeetPosition`（L446）の 5 か所**。**前 3 つだけ直す。** 後 2 つは**フォールバック床の XZ を作る用途**（高さは `Fallback` が `0` を入れる）なので**据え置き。ただしコメントで「`GridFrame` を作らない」と明記する** |
+
+> **件数の数え方:** 追加テストの件数は `unity command test list --mode editor` で確認する
+> （`grep -c "\[Test\]"` は `[TestCase]` の分だけ少なく出る。§3.2 の注記）。
+> **`Rebase_ChangesCellYByDeltaY` は `[TestCase]` 2 個を使うので、`grep -c` では 1 と数えられる。**
+
+### 3.7 Phase 24（T26）で追加・変更するテスト（2026-12-02）
+
+**実測方法:** `grep -rn "YawDegrees"` / `grep -rn "yaw"` を `MROCKS/Assets/Mrocks/` に実行した。
+**`grep` の結果をそのまま書く。推測しない。**
+
+#### 3.7.1 追加するテスト（新規クラス 1 本 + 既存クラスへの追加）
+
+| クラス | 層 | 件数 | ケース名 | 固定する内容 | 対応する D / I |
+|---|---|---|---|---|---|
+| **`GridYawTests`**（**新規ファイル**） | EditMode | 1 | `FromForward_Zero_Degrees_ForWorldForward` | `forward = (0,0,1)` → `yaw == 0` | **D33** / **I52** |
+| 同上 | | 1 | `FromForward_Ninety_Degrees_ForWorldRight` | `forward = (1,0,0)` → `yaw == 90`（**符号の確定**。`R_y(90)·(0,0,1) = (1,0,0)`） | **D33** / **I52** |
+| 同上 | | 1 | `FromForward_TwoSeventy_Degrees_ForWorldLeft` | `forward = (-1,0,0)` → `yaw == -90`（`Normalize` 後）。`Atan2(-1, 0) = -π/2` | D33 |
+| 同上 | | 1 | `FromForward_OneEighty_Degrees_ForWorldBack` | `forward = (0,0,-1)` → `|yaw| == 180`（`Atan2(0,-1) = π → 180`） | D33 |
+| 同上 | | 4 | `FromForward_MatchesQuaternionForward`（`[TestCase]` 4 方位） | **`Quaternion.Euler(0, yaw, 0) * Vector3.forward` が元の水平 forward に一致する**（`1e-4`） | **D33 / I52（意味論的固定）** |
+| 同上 | | 1 | `FromForward_TiltedForward_IgnoresPitch` | `forward = (0, -0.7, 0.714)`（水平から約 44° 下）→ `yaw == 0`（**y 成分を捨てる**） | D33 |
+| 同上 | | 1 | `FromForward_StraightUp_IsDegenerate` | `forward = (0,1,0)` → `TryFromForward` が `false` | **D34** / **I53** |
+| 同上 | | 1 | `FromForward_StraightDown_IsDegenerate` | `forward = (0,-1,0)` → `false` | D34 / I53 |
+| 同上 | | 1 | `FromForward_NearVertical_IsDegenerate` | 水平から `80.5°`（`|h|² ≈ 0.0272 < 0.03015`）→ `false`（**境界の外側**） | D34 |
+| 同上 | | 1 | `FromForward_AtTiltLimit_IsNotDegenerate` | 水平から `79.5°` → `true`、`80.5°` → `false`（**境界の内外を挟む**）。**`80.0°` ちょうどは assert しない** — `cos²(80°)` と閾値が同じ値になるため浮動小数の丸めで落ちうる（`02` §2.5.10 の注記） | D34 |
+| 同上 | | 1 | `FromForward_NaNForward_IsDegenerate` | `float.NaN` を含む → `false`（例外を投げない） | D34 |
+| 同上 | | 1 | `FromForward_Degenerate_ReturnsFallback` | `FromForward(up, 45f)` → `45f`（現在値を返す） | **D34** |
+| 同上 | | 4 | `Normalize_FoldsIntoMinus180ExclusiveTo180Inclusive`（`[TestCase]`） | `370 → 10` / `-370 → -10` / `180 → 180` / `-180 → 180` | — |
+| 同上 | | 3 | `DeltaDegrees_ReturnsShortestSignedDifference`（`[TestCase]`） | `(170, -170) → 20`（**-340 ではない**）/ `(-170, 170) → -20` / `(10, 10) → 0` | — |
+| 同上 | | 2 | `IsSameYaw_UsesPointOneDegreeEpsilon`（`[TestCase]`） | `(0, 0.09) → true` / `(0, 0.11) → false` | **D36** |
+| 同上 | | 1 | `AlignWorld_DoesNotChangeOrigin` | 適用後に `Frame.Origin` が**完全一致**（`1e-6`） | **D35 / I51** |
+| 同上 | | 1 | `AlignWorld_DoesNotChangeAnyCell` | 3 個のブロック（`Y` が負を含む）で `Cell` が**要素ごとに完全一致** | **D35 / I51（最重要）** |
+| 同上 | | 1 | `AlignWorld_KeepsCellCount` | `Blocks.Count` が不変（追加・削除をしない） | D35 |
+| 同上 | | 1 | `AlignWorld_WritesNormalizedYaw` | `forward = (1,0,0)` → `YawDegrees == 90f` | D33 |
+| 同上 | | 1 | `AlignWorld_AlreadyAligned_ReturnsFalse` | 既に `45f` で `forward` が 45° → `false` / `outcome == AlreadyAligned` / `YawDegrees == 45f`（**書かない**） | **D36 / I54** |
+| 同上 | | 1 | `AlignWorld_WithinEpsilon_DoesNotWrite` | 既に `45f` で `forward` が `45.05°` → `YawDegrees == 45f`（**上書きしない**） | D36 / I54 |
+| 同上 | | 1 | `AlignWorld_Degenerate_KeepsCurrentYaw` | `forward = up`、既に `45f` → `YawDegrees == 45f` / `outcome == DegenerateForward` | **D34** / I53 |
+| 同上 | | 1 | `AlignWorld_NullWorld_DoesNotThrow` | `world == null` → `false` / `NoWorld`（例外を投げない） | — |
+| 同上 | | 1 | `AlignWorld_AfterAlignment_RebaseStillWorks` | 軸合わせ → `GridRebase.RebaseWorld(world, newOrigin)` が**例外を投げない**（`RebaseCell` の yaw 前提が保たれる） | **D37 / I56** |
+| 同上 | | 1 | `AlignWorld_ThenRebase_ThenAlign_AllSucceed` | 軸合わせ → 原点再設定 → 軸合わせ の 3 連続 | D37 |
+| `GridLineRendererTests`（既存に追加） | EditMode | 1 | `GridLineRenderer_PolygonWithYawChange_RebuildsMesh` | 床ポリゴンを渡した状態で `Rebuild(frame, yaw: 30)` → `BuildCount` が **+1**、`transform.rotation.y == 30` | **D38 / I41** |
+| 同上 | | 1 | `GridLineRenderer_RectangleWithYawChange_DoesNotRebuild` | **床ポリゴンなし**で `Rebuild(frame, yaw: 30)` → `BuildCount` が**変わらない**（矩形は Transform だけで正しい） | **D38 / I41** |
+| 同上 | | 1 | `GridLineRenderer_SameYawTwice_PolygonDoesNotRebuild` | 同じポリゴン + 同じ yaw で 2 回 → `BuildCount` 不変（**再生成の暴走を防ぐ**） | D38 |
+| `WorldRendererTests`（既存に追加） | EditMode | 1 | `Render_WithChangedYaw_MovesBlockTransforms` | `Render` 前後でブロックの `Transform.rotation.eulerAngles.y` が変わり、`position` が `CellCenterToWorld` と一致する | D35 |
+| `ConfirmDialogTests`（既存に追加） | EditMode | 1 | `Dialog_AlignYaw_ShowsExecuteWithNoSecondary` | `Show(AlignYaw)` → `PrimaryLabel == "実行"` / `IsSecondaryVisible == false` / `MessageText` に「**回転して動きます**」を含む | **I57** |
+| 同上 | | 1 | `AlignYaw_Cancel_DoesNotFireApproved` | `RequestAlignYaw` → `CancelConfirm` → `YawAlignApproved` が 0 回 | I57 |
+| `ConfirmResponseMatrixTests`（既存を**書き換え**） | EditMode | — | `EnumCounts_MatchTheExpectedTable` | `ConfirmReason` を **4 → 5**、`ConfirmDecisionKind` を **7 → 8** に更新 | **I57** |
+| 同上 | | 1 | `Planner_Resolve_CoversEveryReasonAndButton` に 1 行追加 | `AlignYaw` の行 = `[ApproveAlignYaw, None, Cancel]` | I57 |
+| 同上 | | 1 | `Planner_NonSaveReasons_NeverUseSaveOrDiscard` の配列に `AlignYaw` を追加 | `SaveAndContinue` / `DiscardAndContinue` に落ちない | **I57（B-1 の再発防止）** |
+| `OcclusionModeToggleTests`（既存を**書き換え**） | EditMode | — | `Panel_KeepsExistingElements` | 名前の配列に **`"YawAlignButton"` を追加**（既存 4 個 + 新 1 個 = 5 個） | — |
+
+**追加合計（新規 + 変更）:** `GridYawTests` **32 件**（`[TestCase]` 展開後）/
+`GridLineRendererTests` +3 / `WorldRendererTests` +1 / `ConfirmDialogTests` +2 /
+`ConfirmResponseMatrixTests` 書き換え 1 + 追加 2 / `OcclusionModeToggleTests` 書き換え 1。
+
+> **`GridYawTests` の件数は `[TestCase]` を展開した値。** `grep -c "\[Test\]"` では
+> 12 前後にしかならない（§3.2 の注記と同じ罠）。**`unity command test list` で確認する。**
+
+#### 3.7.2 既存テストへの影響 — `grep` で実測した全件
+
+| ファイル | テスト | 実測（grep の結果） | 影響 | 対処 |
+|---|---|---|---|---|
+| `Tests/EditMode/GridSnapperTests.cs` L84–92 | `Snap_WithYaw90` | `YawDegrees = 90f` で `SnapMinCell` を検証。**「world −Z がローカル +X」というコメントで符号を固定している** | **なし**（`GridSnapper` は変えない） | **そのまま。** **このテストが符号の一次根拠**（`02` §2.5.1 の裏付け ①） |
+| `Tests/EditMode/GridSnapperTests.cs` L96–109 | `Snap_OnGridLine_WithRotation_DoesNotFallBackOneCell` | `yaw ∈ {30,45,90,180,270}` で境界を検証 | **なし** | **そのまま** |
+| `Tests/EditMode/GridSnapperTests.cs` L196–203 | `Frame_AtFeet_DropsY` | `AtFeet(head)` の `YawDegrees == 0` を assert（メッセージ「MVP は yaw 0 固定」） | **なし**（`AtFeet` の既定 `yawDegrees = 0f` は変えない） | **そのまま。** ただし**メッセージの「MVP は yaw 0 固定」が古くなる**ので「`AtFeet` の既定は 0」に直す（**assert は変えない**） |
+| `Tests/EditMode/GridFrameHeightTests.cs` L45 | `AtFeetOnFloor_*` の `YawDegrees == 0` | 同上 | **なし** | 同上（**メッセージだけ**） |
+| `Tests/EditMode/GridRebaseTests.cs` L203–216 | `Rebase_Throws_WhenYawDiffers`（**D14**） | `old.Yaw = 0` / `new.Yaw = 90` → `ArgumentException` | **なし（維持すべき契約）** | **そのまま。** **このテストを消さないこと**（`02` §2.5.9 / I56 の根拠） |
+| `Tests/EditMode/GridRebaseTests.cs` L263–289 | `Rebase_ExactCellBoundary_WithFloatNoise_DoesNotShiftOneCell` | `yaw = 90` で `CellDelta` を検証。**符号の一次根拠 ②** | **なし** | **そのまま。** **このテストが「`Quaternion.Euler(0,yaw,0)` の回転方向」を `CellDelta` 側から固定している** |
+| `Tests/EditMode/GridLineRendererTests.cs` L634–644 | `GridLineRenderer_SamePolygon_DoesNotRebuild` の**手順 2** | `moved = { Origin = (1.5,0,-2), YawDegrees = 30 }` → `BuildCount` が変わらないことを assert。**コメント「原点・yaw だけでは作り直さない」** | **あり（破壊的）** | **書き換え必須。** 手順 2 を **2 つに分割**する: ① **原点だけ**動かす → 作り直さない（`I41` の原点側を維持） ② **yaw を 30° に変える** → **+1 回作り直す**（`D38`）。**このテストは現状バグを固定している**（`02` §2.5.7） |
+| `Tests/EditMode/GridLineRendererTests.cs` L409–439 | `GridLineRenderer_SetVisible_DoesNotRebuildMesh` | `Rebuild(frame)` を **yaw 0 → 45** で呼び、`BuildCount` 不変を assert | **なし**（床ポリゴンを渡していないので矩形経路 = 作り直さない） | **そのまま。** `D38` の「矩形では作り直さない」と整合 |
+| `Tests/EditMode/GridLineRendererTests.cs` L467–491 | `GridLineRenderer_RebuildFollowsFrame` | `yaw = 30` で `transform.rotation.y == 30` を assert | **なし** | **そのまま** |
+| `Tests/EditMode/WorldRendererTests.cs` L53–63 | `Plan_AppliesYawToRotation` | `yaw = 90` → `item.Rotation.eulerAngles.y == 90` | **なし**（`WorldRenderPlanner` は変えない） | **そのまま** |
+| `Tests/EditMode/WorldRendererTests.cs` L371–397 | `RefreshFrame_WithSameFloor_DoesNotRebuildGridMesh` | `YawDegrees = 0f` 固定で `RefreshFrame` を 3 回 | **なし**（yaw を変えていない） | **そのまま** |
+| `Tests/EditMode/DeleteHighlightTests.cs` L225–245 | `Resolve_FollowsFrame` | `yaw = 90` で `OutlineRotation == Quaternion.Euler(0,90,0)` | **なし** | **そのまま** |
+| `Tests/EditMode/FloorRegionTests.cs` L304–320 | `yaw が回転したフレームでは 4 隅も回転` | `yaw = 45` で `ContainsCellFootprint` | **なし**（床判定の回転は既に正しい） | **そのまま** |
+| `Tests/EditMode/WorldFileMapperTests.cs` L23 / L86 / L136 | fixture で `yawDegrees = 0f` を明示 | **0 だけ** | **なし** | **そのまま。** `yawDegrees != 0` の往復は `WorldRepositoryTests` 側の追加で固定する（下記） |
+| `Tests/EditMode/WorldRepositoryTests.cs` L129 | `SaveAndLoad_RoundTrip` の `Assert.AreEqual(original.Frame.YawDegrees, loaded.Frame.YawDegrees)` | **yaw を既に比較している**（値は 0） | **なし** | **そのまま** |
+| `Tests/EditMode/WorldSessionTests.cs` L255 | 指紋が `YawDegrees` を含む | `HashInt(hash, FloatToBits(world.Frame.YawDegrees))` | **なし** | **そのまま。** `I55`（yaw 変更で dirty）の根拠 |
+| `Tests/EditMode/ConfirmResponseMatrixTests.cs` L72 / L78 | `EnumCounts_MatchTheExpectedTable` | `ConfirmReason == 4` / `ConfirmDecisionKind == 7` を assert | **あり（破壊的）** | **書き換え:** 5 / 8 に更新（`T26-3`/`T26-4` で 1 つずつ増える） |
+| `Tests/EditMode/ConfirmDialogTests.cs` L97–107 | `Planner_Cancel_IsAlwaysCancel` | 理由の配列が **4 個を列挙** | **なし**（`AlignYaw` を足さなくても通る） | **追加推奨:** 配列に `AlignYaw` を足す（`Cancel` が返ることを明示） |
+| `Tests/EditMode/OcclusionModeToggleTests.cs` L187–200 | `Panel_KeepsExistingElements` | ボタン名 4 個を列挙 | **なし**（既存 4 個は残る） | **書き換え推奨:** `"YawAlignButton"` を追加（レイアウト変更で既存を壊していないことの検証を強化） |
+| `Tests/EditMode/PanelSlotPlannerTests.cs` L33–34 / L422 | `ToolWidth = 0.288f` / `ToolHeight = 0.312f` | **パネル寸法は変わらない**（480×520 のまま。ボタンを 1 個足すだけ） | **なし** | **そのまま** |
+| `Tests/PlayMode/OriginResetFlowTests.cs` L113–117 | `Frame = new GridFrame { Origin = ..., YawDegrees = session.World.Frame.YawDegrees }` | **既存の yaw を引き継いでいる** | **なし**（yaw が 0 でも 45 でも動く） | **そのまま** |
+| `Tests/PlayMode/SceneSmokeTests.cs` L664–695 | 既知の矩形で `YawDegrees = 0f` | グリッドのメッシュを検証 | **なし** | **そのまま** |
+
+**結論: 破壊的に書き換えるのは 2 件だけ。**
+① `GridLineRendererTests.GridLineRenderer_SamePolygon_DoesNotRebuild`（手順 2。**バグを固定している**）
+② `ConfirmResponseMatrixTests.EnumCounts_MatchTheExpectedTable`（enum が 1 つ増える）
+**あとは `AlignYaw` を配列や名前リストに足す「追加」だけで済む。**
+
+#### 3.7.3 `grep` で確認した「触らなくてよい」事実
+
+| 確認 | コマンド | 結果 |
+|---|---|---|
+| `YawDegrees` を**書いている**本番箇所 | `grep -rn "YawDegrees = " Runtime/` | **`GridFrame.cs`（`Default` / `AtFeet` / `AtFeetOnFloor` の初期化子）と `GridRebase.cs` L94（`oldFrame.YawDegrees` を保つ）の 2 ファイルだけ。** どちらも**変えない**（`GridYaw` が 3 つ目の書き込み口として加わる） |
+| `YawDegrees` を**読んでいる**描画箇所 | `grep -rn "YawDegrees" Runtime/App/` | **`GridLineRenderer.cs` L239 / `OriginMarkerRenderer.cs` L75 / `WorldRenderPlanner.cs` L84 / `BlockViewPool.cs` L120 / `BlockPreviewVisual.cs` L318 / `DeleteHighlightPlanner.cs` L152 の 6 か所。** すべて `Quaternion.Euler(0, frame.YawDegrees, 0)` の形 → **自動追随。触らない** |
+| `Quaternion.Euler(0, ∓Yaw, 0)` の変換 | `grep -n "Quaternion.Euler" Runtime/Core/Grid/GridFrame.cs` | **L105（`WorldToLocal` は `-YawDegrees`）/ L109（`LocalToWorld` は `+YawDegrees`）**。**触らない**（Phase 24 で初めて本番経路に乗る） |
+| `yawDegrees` は保存形式にある | `grep -n "yawDegrees" Runtime/Core/Storage/` | **`WorldFileModel.cs` L40（`float yawDegrees`）/ `WorldFileMapper.cs` L96（書く）/ L203（読む）** → **`schemaVersion = 1` のまま。スキーマ変更不要**（`findings.md` §31.2 の実測どおり） |
+| 指紋に yaw が入っている | `grep -n "YawDegrees" Runtime/Core/Session/WorldSession.cs` | **L255 の 1 か所のみ**（`HashInt(hash, FloatToBits(world.Frame.YawDegrees))`）→ **`NotifyWorldMutated` を呼べば dirty になる**（`I55`） |
+| `GridRebase` は yaw を保つ | `grep -n "YawDegrees" Runtime/Core/Grid/GridRebase.cs` | **L19（`RebaseCell` の拒否）/ L22（`CellDelta` に渡す）/ L31（`Quaternion.Euler`）/ L94（`RebaseWorld` が旧値を保つ）** → **すべて変更不要**（`I56`） |
+| `PanelPlacement.HorizontalForward` の閾値 | `grep -n "0.001f" Runtime/App/UI/PanelPlacement.cs` | **L63 のみ**（`forward.sqrMagnitude < 0.001f` ≒ 88°）。**`GridYaw` は別の値（80°）を使う**ので共有しない（`02` §2.5.3） |
+| 「0 固定」と書いている箇所 | `grep -rn "0 固定" Runtime/` | **`GridFrame.cs` L11 / L70 の 2 か所だけ**（XML doc）→ **doc コメントを直す。コードは変えない** |
+
+> **`grep -rn "YawDegrees = 0f" Runtime/` が 0 件になることを完了条件に入れない。**
+> `GridFrame.Default` の初期化子は `YawDegrees = 0f` を持つ（正しい）。**「書いている箇所」の
+> 一覧が上の表のとおりであることが正しい状態**。
+
 ### 3.3 PlayMode テスト一覧（実測: **27 件 / 5 クラス**）
 
 `MROCKS.Tests.PlayMode` に置く。`SampleScene` をロードして数フレーム回す。
@@ -505,6 +961,24 @@ T0 ─┬─> T1 ─┬─> T2 ─┬─> T3 ─┬─> T4 ─┬─> T6 ──>
 | `DiscardAutosaveFlowTests` | **2** | `DiscardViaDialog_DeletesAutosave` / `Discard_DoesNotDeleteOtherWorldsAutosave` |
 
 **合計: 13+5+4+3+2 = 27 件 / 5 クラス。**
+
+#### 3.3.1 Phase 24（T26）で追加する PlayMode テスト — 新規 `YawAlignFlowTests`
+
+**新規クラス `YawAlignFlowTests`（`Tests/PlayMode/`、5 件）。** `OriginResetFlowTests` と同じ組み立て
+（実シーンの `AppRoot` を叩く）を踏襲する。**`AppRoot` の内部メソッドは private なので、
+`InvokeOriginResetApprovedForTest` と同じ「internal の口」を使うか、UI 経由（ボタン押下）で通す。**
+
+| # | ケース名 | 何を固定するか |
+|---|---|---|
+| Y1 | `YawAlign_ViaButton_EmptyWorld_AppliesWithoutDialog` | ブロック 0 個でボタン押下 → **確認ダイアログが出ない**（`_stateMachine.IsConfirming == false`）まま `YawDegrees` が変わる（`02` §2.5.8 の空ワールド特例） |
+| Y2 | `YawAlign_ViaDialog_Approve_RotatesBlocksWithoutChangingCells` | ブロック 1 個以上 → ダイアログ → `InvokePrimary()` → **`Cell` が完全一致**・`Origin` 一致・`YawDegrees` だけ変化・`IsDirty == true`（設計の中核。I51 / I55） |
+| Y3 | `YawAlign_ViaDialog_Cancel_DoesNotChangeYaw` | キャンセル → `YawDegrees` / `Cell` / `Origin` すべて不変・`IsDirty` も不変 |
+| Y4 | `YawAlign_LookingStraightUp_KeepsYawAndShowsToast` | 目を真上に向けて承認 → `YawDegrees` 不変・`IsDirty` 不変（`DegenerateForward`。I53） |
+| Y5 | `YawAlign_ThenOriginReset_BothSucceed` | 軸合わせ → 原点再設定 → 軸合わせ の 3 連続が**例外を投げずに**通る（`RebaseCell` の yaw 前提が保たれる。I56 / D37） |
+
+> **Y2 が最重要。** 「セル座標を保持する」というユーザー決定が**実装で守られているか**を、
+> データの完全一致で固定する。`YawDegrees` が変わったことだけを見るテストでは不十分
+> （`GridRebase` を誤って通してしまっても `YawDegrees` は変わる）。
 
 **レイの直接注入（テスト容易性の設計要件）:** `IsdkBlockRaySource` は `RayInteractor` を参照するが、テストでは
 `RayInteractor` を無効化して `IBlockRaySource` のフェイクに差し替えられる必要がある。
@@ -543,6 +1017,11 @@ T0 ─┬─> T1 ─┬─> T2 ─┬─> T3 ─┬─> T4 ─┬─> T6 ──>
 | M11 | 遮蔽が「無い」ことに起因するエラーが無い | `console get --level error` | 0 件 | 既知の 2 件のみ |
 | **M12** | **オートセーブ復元の確認ダイアログが出る** | PlayMode + `capture` | 起動時に 1 回だけ | 合格（EditMode でも固定） |
 | **M13** | **配置 / 削除モードの切り替え** | `capture game_view` | 削除モードで既存ブロックが消える | 合格（`Resolve_DeleteMode_*`） |
+| **M14**（Phase 24） | **「Z 軸を正面に」で Z 軸が向いている方向へ合う** | 実機 / Simulator で 45° 向いてボタン → `capture game_view` + ログ | グリッドの主線が体の正面方向に揃い、ログの `yaw` が約 45°。**ブロックは回転して動くが重ならない** | **未（実装後）** |
+| **M15**（Phase 24） | **空ワールドでは確認なしで適用、ブロックがあれば確認が出る** | `capture game_view` | 0 個 → 即適用 / 1 個以上 → `AlignYaw` ダイアログ | **未（実装後）** |
+| **M16**（Phase 24） | **床が検出されている状態で yaw を変えてもグリッドが床からずれない** | 実機（MRUK の床あり） | クリップ形状が新しい向きで作り直される（`02` §2.5.7） | **未（実装後・実機必須）** |
+| **M17**（Phase 24） | **真上を向いて押しても yaw が変わらない** | Simulator で上を向いてボタン | トースト「水平方向を向いてから押してください」/ `yaw` 不変 | **未（実装後）** |
+| **M18**（Phase 24） | **軸合わせ → 保存 → 再起動 → 読込で同じ向き** | `ls` + `console get` | `yawDegrees` が往復し、グリッドの向きが一致 | **未（実装後）** |
 
 **Simulator では判定できない項目は `01-architecture.md` §10（H1〜H8）に分離した。**
 
@@ -747,6 +1226,20 @@ unity command build status
 | **P33** | `ToolPanelView.SetOcclusionMode` で `Toggle.isOn = value` を代入する | `onValueChanged` が発火して `OcclusionModeChanged` → `AppRoot.SetOcclusionMode` が再入する。**`SetIsOnWithoutNotify` を使う** |
 | **P34** | `GridSpec.CellSizeMeters` と `DisplayLineStepMeters` を混同する | 前者は配置の刻み（0.5m）、後者は目安の線の間隔（0.25m）。混同すると 0.25m のブロックを作ってしまう |
 | **P35** | `grep -c "\[Test\]"` の数字をテスト件数として書く | `[TestCase]` を 15 個使っているので **462** になる。実件数は **477**。`unity command test list --mode editor` で確認する |
+| **P36** | **`MRUK.IsSupported` を使う** | **このバージョン（`com.meta.xr.mrutilitykit@26f06c35cd18`）に存在しない**（`grep` で 0 件）。`MRUK.Instance != null` で代用する（`01` §5.8.3） |
+| **P37** | **`MRUKRoom.FloorAnchor` を使う** | `[Obsolete]`（`FloorAnchors` のリストに置き換わった）。`FloorAnchors` を使う。複数床がある場合に備えて「足元を含む床」を選ぶ（`01` §5.8.3） |
+| **P38** | **`MRUKRoom.GetRoomOutline()` を床の輪郭として使う** | **複数床のとき空リストを返す**（`MRUKRoom.cs` L895–900）。また天井の輪郭も混ざり得る。**床そのものは `FloorAnchors[i].PlaneBoundary2D`** |
+| **P39** | **`MRUK` の room / anchor を削除・変更する** | 公式ドキュメントの禁止事項（`unity-mr-utility-kit-manage-scene-data`「never delete or modify MRUK room, anchor, or trackables」）。**読むだけ**にする（`01` §5.8） |
+| **P40** | **`MRUK.EnableWorldLock` を既定 `true` のまま放置する** | `TrackingSpace` が毎フレーム動き、`GridFrame.Origin`（= `CenterEyeAnchor` 由来）が保存時の現実の点とずれる。**`Start` で `false` に書く**（`01` §5.8.5） |
+| **P41** | **`MRUK.prefab` の値を書き換える** | `Library/PackageCache/` 配下は読み取り専用。ビルドごとに戻る。**`MrukFloorSurfaceProvider.Start` で実行時に書く** |
+| **P42** | **グリッドのメッシュを原点再設定で作り直す** | 原点・yaw は Transform が表現する（§`03` §1.6.5.1 の既存前提）。**作り直すのは「床ポリゴンの指紋が変わったとき」だけ**（I41）。ワールド座標で指紋を取る（ローカルで取ると原点再設定で変わって無駄に作り直す） |
+| **P43** | **`PanelView.WorldWidthMeters` を `SetCanvasSize` の前に読む** | `CanvasRoot.sizeDelta` が 0 で視角 0° になり、重なり判定が常に「重ならない」になる。**`SetVisible(true)` → `EnsureBuilt` → `SetCanvasSize` の後に呼ぶ**（IU16） |
+| **P44** | **`PanelPlacement.PlaceInFront` のシグネチャを変える** | `PanelPlacementTests` 13 件と `PanelView.PlaceInFront` / `UIFollow.PlaceNow` の呼び出しが全部壊れる。**重なり回避は別の関数（`PanelSlotPlanner`）として足す** |
+| **P45**（Phase 23） | **`GridFrame.Origin.y` に `0f` をハードコードする / `AtFeet` を本番で使う** | **「検出した床の高さ」が失われ、ブロックが沈む / 浮く**（`findings.md` §30）。**本番は `AtFeetOnFloor(head, floorService.Floor.HeightMeters)`。`AtFeet` は tracking space の床（テスト用）** |
+| **P46**（Phase 23） | **`GridRebase.RebaseWorld` で `newOrigin.y` を `0` に落とす** | 階段を上って原点を再設定しても原点の高さが変わらず、**新しい場所の床と合わない**。`Origin.y` は**受け取った値をそのまま使う**（非有限値だけ旧値へ落とす） |
+| **P47**（Phase 23） | **`FloorRegion.HeightMeters` を配置・描画の基準に使う** | 床は**検出のたびに変わり得る**（`RoomUpdatedEvent`）。配置のたびに読むと**セッション中にワールド全体が上下する**。**基準は `GridFrame.Origin.y` だけ**（I46 / §`02` §2.1.2 (g)） |
+| **P48**（Phase 23） | **`GridSnapper.SnapMinCell` に `FloorRegion` を渡すようシグネチャを変える** | `floor == null` で呼ぶ既存テスト 24 件（`BlockPlacementTests`）の意味が変わる。**`clampToFloor` の基準は `frame.Origin.y`（フレームローカル y=0）で足りる**（§`02` §2.2） |
+
 
 ---
 
@@ -754,14 +1247,23 @@ unity command build status
 
 | 条件 | 検証 | 状態 |
 |---|---|---|
-| `unity command test run --mode editor` が exit 0 | **477 件** | **達成** |
-| `unity command test run --mode playmode --async-tests` + `test status` が exit 0 | **27 件** | **達成** |
+| `unity command test run --mode editor` が exit 0 | **477 件**（Phase 23 の +15 で **492 件**の見込み） | **達成**（Phase 23 は実装前） |
+| `unity command test run --mode playmode --async-tests` + `test status` が exit 0 | **27 件**（Phase 23 の +1 で **28 件**の見込み） | **達成**（Phase 23 は実装前） |
+
 | Play Mode で `console get --level error` が空 | M1 | **既知の Depth 警告 2 件のみ**（設計上の正常系。`03` §4.4） |
 | `unity command build run --profile-name "Meta Quest" --confirm` が `Succeeded` | M10 | **達成** |
 | `docs/` の 6 ファイルが実装と矛盾しない | レビュー | **達成**（Phase 8 + Phase 10〜15 の反映） |
 | `docs/00-index.md` §5 の課題が「解消」または「意図的な未対応」として更新済み | レビュー | **達成**（Q1 / Q2 / Q6 / Q7 / Q9 / N9 / H2 / H4 / H8 を解決済みに） |
 | `code-reviewer` の Blocking 指摘が 0 | T12 | **達成**（Approve with fixes） |
+| **Phase 17 の設計（T20〜T24）が `docs/` に反映されている** | レビュー | **達成**（本作業） |
+| **`IFloorSurfaceProvider` が `Platform.Abstractions` にあり、`App` の asmdef が `meta.xr.mrutilitykit` を参照していない** | `grep`（`*.asmdef`） | **設計で確定**（`01` §2.2 / §5.8） |
+| **`PlacementTargetKind.Air` を生成するコードが `Runtime/` に 0 件** | `grep` | **T22 の完了条件**（未実装） |
+| **`PanelPlacementTests` の 13 件が無変更で通る** | `test run` | **T23 の完了条件**（未実装） |
 | **実機（Meta Quest 3）で動作する** | 手動 | **達成**（`USE_SCENE` 許可後に SOFT 遮蔽が動作。ブロック描画 / グリッド / 削除ハイライト / CG の手の非表示を確認） |
+| **Phase 23（T25）: 新規ワールドの `GridFrame.Origin.y` が検出した床の高さになる** | `script eval` / PlayMode `Frame_OriginY_MatchesDetectedFloorHeight` | **設計で確定**（実装は Phase 24） |
+| **Phase 23（T25）: `grep -rn "\.x, 0f, .*\.z" Runtime/` が 4 か所になる** | `grep` | **設計で確定。** 実測 5 か所のうち **`GridRebase`（L69）と `AppRoot`（L1239）から `0f` が消える**。残るのは ① `GridFrame.AtFeet`（L29。tracking space の床を返す関数として正しい）② `FloorSurfaceService.FeetPosition`（L324。**フォールバック床の XZ** を作る用途）③ `MrukFloorSurfaceProvider.FeetPosition`（L446。同じ） |
+
+
 | `master` へマージしていない | `git log` | **達成**（`ai-master` にマージ済み） |
 
 ### 6.1 未達（意図的に残す）
@@ -776,3 +1278,5 @@ unity command build status
 | `OpenXR Package Settings.asset` の `m_enabled` を読むテスト | 未実装 | `01` §5.4 |
 | `RayInteractor` → `ISelector` の実配線を PlayMode で通す | フェイク注入で代替中（**実機の手動確認は完了**） | `03` IU3 |
 | `com.oculus.vrshell` の「MR ホームワールドでない」判定 | アプリ側の遮蔽は動く。シェル側深度レイヤの扱いは未調査 | `findings.md` §26 / `00-index.md` N15 |
+| **Phase 17 の設計（T20〜T24）の実装** | 設計のみ完了。実装は Phase 18 / 19 | `task_plan.md` Phase 18〜20 |
+| **床検出の実機検証（H9〜H11）** | Simulator は Prefab のサンプル部屋に落ちる。実機の Space Setup が返す輪郭でしか判定できない | `01` §10 H9〜H11 |

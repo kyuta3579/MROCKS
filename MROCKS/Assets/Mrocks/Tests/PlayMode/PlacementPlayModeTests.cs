@@ -103,34 +103,30 @@ namespace Mrocks.Tests.PlayMode
             Assert.That(triggered, Is.SameAs(_source));
 
             // 配置（BlockPlacementController.TryPlace と同じ経路）。
+            // 床はフォールバック（足下 ±10m）を渡す。実シーンでは FloorSurfaceService が
+            // 「検出した床 or フォールバック」を必ず供給する（契約: 無効な床を返さない）。
             PlacementProbe probe = PlacementProbe.Miss;
             PlacementTarget target = BlockPlacementPlanner.Resolve(
-                _source.Ray, probe, _session.World.Frame);
+                _source.Ray,
+                probe,
+                _session.World.Frame,
+                PlacementMode.Place,
+                FloorRegion.Fallback(Vector3.zero),
+                _session.World.Blocks,
+                new Int3(BlockSpecCells, BlockSpecCells, BlockSpecCells));
 
-            if (target.HasPlacement)
-            {
-                var block = new BlockData(
-                    target.Cell,
-                    new Int3(BlockSpecCells, BlockSpecCells, BlockSpecCells),
-                    BlockColorId.Green,
-                    100);
+            // 「置けない」は異常ではなく正常な結果だが、このレイは床平面と交差するので置けるはず。
+            Assert.That(target.HasPlacement, Is.True,
+                $"配置先が決まっていません（kind={target.Kind} rejection={target.Rejection}）。" +
+                "床を渡した以上、床の内側として通るのが正しい。");
 
-                Assert.That(_session.TryAddBlock(block, out string reason), Is.True, reason);
-            }
-            else
-            {
-                // 床平面と交差しない向きなら、空中配置（Air）が使われるはず。
-                Assert.That(target.Kind, Is.EqualTo(PlacementTargetKind.Air),
-                    "レイが床にも空中にも当たらないのは設計違反（設計 03 §1.6 手順 4c）。");
+            var block = new BlockData(
+                target.Cell,
+                new Int3(BlockSpecCells, BlockSpecCells, BlockSpecCells),
+                BlockColorId.Green,
+                100);
 
-                var block = new BlockData(
-                    target.Cell,
-                    new Int3(BlockSpecCells, BlockSpecCells, BlockSpecCells),
-                    BlockColorId.Green,
-                    100);
-
-                Assert.That(_session.TryAddBlock(block, out string reason), Is.True, reason);
-            }
+            Assert.That(_session.TryAddBlock(block, out string reason), Is.True, reason);
 
             Assert.That(_session.World.BlockCount, Is.EqualTo(1), "トリガー 1 回でブロックは 1 個。");
 
