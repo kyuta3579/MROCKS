@@ -6,7 +6,8 @@
     "MROCKS.Platform.Abstractions",
     "Oculus.VR",
     "Oculus.Interaction.OVR",
-    "Meta.XR.EnvironmentDepth"
+    "Meta.XR.EnvironmentDepth",
+    "meta.xr.mrutilitykit"
   ],
   "includePlatforms": ["Android", "Editor"],
   "excludePlatforms": [],

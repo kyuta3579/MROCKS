@@ -92,6 +92,9 @@ namespace Mrocks.App.Interaction
         [SerializeField, Tooltip("1m Cube のプレハブ。未設定なら実行時に立方体を作る")]
         private GameObject _cubePrefab;
 
+        [SerializeField, Tooltip("床の配信役（配置可否の判定に使う）。未設定ならシーン内から探す")]
+        private Mrocks.App.World.FloorSurfaceService _floorService;
+
         [SerializeField, Tooltip("持ち手プレビューを出すか")]
         private bool _showHandPreview = true;
 
@@ -147,14 +150,23 @@ namespace Mrocks.App.Interaction
         /// <param name="frame">ワールドの座標系。</param>
         /// <param name="spec">配置するブロックの寸法・色。</param>
         /// <param name="showPlacementPreview">配置プレビューを出すか（= 配置先セルが決まっているか）。</param>
+        /// <param name="floor">
+        /// 現在の床。渡すと「置けない場所」では配置プレビューを出さない
+        /// （設計 04 T22-6）。<c>null</c> なら床判定をスキップする（後方互換）。
+        /// </param>
         /// <remarks>
         /// <b>配置先セルを渡さない版。</b><paramref name="showPlacementPreview"/> が true なら、
         /// このコンポーネントがレイから配置先を求める（コライダーのヒット情報が無いので
-        /// 床平面 → 空中のフォールバックだけを使う）。
+        /// 床平面フォールバックだけを使う）。
         /// コライダーのヒットを反映したい場合は
         /// <see cref="Show(in IBlockRaySource, GridFrame, BlockData, bool, Int3)"/> を使う。
         /// </remarks>
-        public void Show(in IBlockRaySource source, GridFrame frame, BlockData spec, bool showPlacementPreview)
+        public void Show(
+            in IBlockRaySource source,
+            GridFrame frame,
+            BlockData spec,
+            bool showPlacementPreview,
+            FloorRegion floor = null)
         {
             if (!showPlacementPreview)
             {
@@ -168,8 +180,22 @@ namespace Mrocks.App.Interaction
                 return;
             }
 
-            PlacementTarget target = BlockPlacementPlanner.Resolve(source.Ray, PlacementProbe.Miss, frame);
+            // 既定経路でも床を渡す（設計 04 T22-6）。呼び出し元が床を持っていない場合、
+            // シーンの FloorSurfaceService から引く。無ければ判定をスキップする（従来どおり）。
+            FloorRegion resolvedFloor = floor ?? ResolveFloor();
+
+            PlacementTarget target = BlockPlacementPlanner.Resolve(
+                source.Ray, PlacementProbe.Miss, frame,
+                PlacementMode.Place, resolvedFloor, null, spec.SizeCells);
+
             Show(source, frame, spec, showPlacement: target.HasPlacement, placementCell: target.Cell);
+        }
+
+        /// <summary>シーンの <see cref="Mrocks.App.World.FloorSurfaceService"/> から床を引く（無ければ null）。</summary>
+        private FloorRegion ResolveFloor()
+        {
+            if (_floorService == null) _floorService = FindAnyObjectByType<Mrocks.App.World.FloorSurfaceService>();
+            return _floorService != null ? _floorService.Floor : null;
         }
 
         /// <summary>プレビューを更新する（配置先セル付きの完全版）。</summary>
@@ -178,6 +204,12 @@ namespace Mrocks.App.Interaction
         /// <param name="spec">配置するブロックの寸法・色。</param>
         /// <param name="showPlacement">配置プレビューを出すか。</param>
         /// <param name="placementCell">配置先の最小コーナーセル。<paramref name="showPlacement"/> が true のときだけ使う。</param>
+        /// <remarks>
+        /// <b>この版は判定しない。</b>配置可否は呼び出し元（<see cref="BlockPlacementController"/>）が
+        /// <see cref="BlockPlacementPlanner.Resolve"/> で済ませており、ここは「決まったセルを描く」だけ。
+        /// 自分で決めたい場合は <see cref="Show(in IBlockRaySource, GridFrame, BlockData, bool, FloorRegion)"/>
+        /// （床を渡す既定経路）を使う（設計 04 T22-6）。
+        /// </remarks>
         public void Show(
             in IBlockRaySource source,
             GridFrame frame,

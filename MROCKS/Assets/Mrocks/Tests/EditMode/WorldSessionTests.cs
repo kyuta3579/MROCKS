@@ -168,10 +168,30 @@ namespace Mrocks.Tests.EditMode
             var session = new WorldSession();
             session.BeginNew(NewWorld());
 
-            var invalid = new BlockData(new Int3(0, -1, 0), new Int3(1, 1, 1), BlockColorId.Green, 100);
+            // 仕様外は「サイズ 7」（D5）。★Phase 23: 負の Cell.Y は有効になったので、
+            // 位置ではなくサイズで仕様外を作る（設計 04 §3.6 (b)）。テストの意図（仕様外は拒否）は同じ。
+            var invalid = new BlockData(new Int3(0, 0, 0), new Int3(7, 1, 1), BlockColorId.Green, 100);
             Assert.IsFalse(session.TryAddBlock(invalid, out string reason), "仕様外は拒否");
             Assert.IsFalse(string.IsNullOrEmpty(reason));
             Assert.AreEqual(0, session.World.BlockCount);
+        }
+
+        /// <summary>
+        /// <b>Phase 23:</b> 負の <c>Cell.Y</c> は<b>有効なブロックとして受け入れる</b>。
+        /// </summary>
+        /// <remarks>
+        /// 原点再設定で階段を上ると 1 階のブロックの <c>Cell.Y</c> は負になる（設計 02 §5.6 例 7）。
+        /// ここで弾くと、<c>GridRebase</c> の結果を <c>TryAddBlock</c> 経由で戻す経路が壊れる。
+        /// </remarks>
+        [Test]
+        public void NegativeCellY_IsAccepted()
+        {
+            var session = new WorldSession();
+            session.BeginNew(NewWorld());
+
+            var lowered = new BlockData(new Int3(0, -3, 0), new Int3(1, 1, 1), BlockColorId.Green, 100);
+            Assert.IsTrue(session.TryAddBlock(lowered, out string reason), reason);
+            Assert.AreEqual(new Int3(0, -3, 0), session.World.Blocks[0].Cell);
         }
 
         [Test]

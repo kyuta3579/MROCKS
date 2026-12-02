@@ -5,8 +5,12 @@ namespace Mrocks.Tests.EditMode
     using Mrocks.Core.Storage;
 
     /// <summary>
-    /// <see cref="BlockData.IsValid"/> の境界。設計 02 §7 の D4–D6・D8。
+    /// <see cref="BlockData.IsValid"/> の境界。設計 02 §7 の D4・D5・D8。
     /// </summary>
+    /// <remarks>
+    /// <b>D6（<c>cell.Y &gt;= 0</c>）は Phase 23 で廃止した</b>（ユーザー決定 2026-12-01）。
+    /// 「仕様外を拒否する」ことは D4 / D5 / D8 が保つ。
+    /// </remarks>
     [TestFixture]
     [Category("Spec")]
     public sealed class BlockDataTests
@@ -96,20 +100,58 @@ namespace Mrocks.Tests.EditMode
             Assert.AreEqual(1f, block.Alpha01, 1e-6f);
         }
 
-        /// <summary>D6: <c>cell.Y = -1</c> は無効。</summary>
+        /// <summary>
+        /// <b>Phase 23（ユーザー決定 2026-12-01）: 負の <c>cell.Y</c> は有効。</b>
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>なぜ無効から有効へ変えたか:</b> 階段を上って原点を再設定すると
+        /// <c>delta.Y &lt; 0</c> になり、1 階に置いたブロックの <c>Cell.Y</c> は負になる
+        /// （設計 02 §5.6 例 7 / <c>H12</c>）。データ側で禁じると
+        /// <c>GridRebase</c> のクランプで<b>ワールドが重なって壊れる</b>。
+        /// 「床より下に置けない」は<b>入力の制約</b>であり、<c>GridSnapper</c> の
+        /// <c>clampToFloor</c> が守る（設計 02 §2.2）。
+        /// </para>
+        /// <para>
+        /// <b>「仕様外を拒否する」意図は <see cref="Size_Seven_Is_Invalid"/> が保つ。</b>
+        /// ここで確かめるのは「<b>位置</b>はどの符号でも保存・描画してよい」ことだけ。
+        /// </para>
+        /// </remarks>
         [Test]
-        public void Cell_NegativeY_Is_Invalid()
+        public void Cell_NegativeY_Is_Valid()
+        {
+            var block = Valid();
+
+            block.Cell = new Int3(0, 0, 0);
+            Assert.IsTrue(block.IsValid(), "Y=0 は有効（原点の床）");
+
+            block.Cell = new Int3(0, -1, 0);
+            Assert.IsTrue(block.IsValid(), "Y=-1 は有効（原点より下。階段を上った後の 1 階）");
+
+            block.Cell = new Int3(0, -6, 0);
+            Assert.IsTrue(block.IsValid(), "Y=-6（3m 下）も有効。セル数に上限は無い");
+
+            // X/Z は元々どの符号も許す（原点より後ろ・左右にも置ける）。
+            block.Cell = new Int3(-3, -2, -7);
+            Assert.IsTrue(block.IsValid(), "X/Z/Y の負値はすべて有効");
+        }
+
+        /// <summary>
+        /// D5（位置ではなくサイズで「仕様外」を作る）: 7 セルは<b>位置が正常でも</b>無効。
+        /// </summary>
+        /// <remarks>
+        /// <b>旧 <c>Cell_NegativeY_Is_Invalid</c> の「仕様外を拒否する」意図を引き継ぐ。</b>
+        /// 負の <c>Cell.Y</c> を許可した結果、「位置で無効を作る」経路が消えたので、
+        /// <b>サイズ（D5）で無効を作れること</b>を明示的に固定する。
+        /// </remarks>
+        [Test]
+        public void Cell_AnyPosition_ValidButSizeSeven_Is_Invalid()
         {
             var block = Valid();
             block.Cell = new Int3(0, -1, 0);
-            Assert.IsFalse(block.IsValid(), "D6: Y=-1 は無効");
+            block.SizeCells = new Int3(7, 1, 1);
 
-            block.Cell = new Int3(0, 0, 0);
-            Assert.IsTrue(block.IsValid(), "D6: Y=0 は有効（床）");
-
-            // X/Z は負でもよい（原点より後ろ・左右にも置ける）。
-            block.Cell = new Int3(-3, 0, -7);
-            Assert.IsTrue(block.IsValid(), "X/Z の負値は有効");
+            Assert.IsFalse(block.IsValid(), "D5: 位置が正常でもサイズ 7 は無効");
         }
 
         /// <summary>D8: 未定義の色（enum の範囲外）は無効。</summary>

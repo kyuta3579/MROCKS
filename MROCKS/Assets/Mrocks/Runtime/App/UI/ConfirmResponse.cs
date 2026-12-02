@@ -37,7 +37,10 @@ namespace Mrocks.App.UI
         ApproveRestoreAutosave = 5,
 
         /// <summary><c>DeclineRestoreAutosave()</c>（オートセーブを捨てる）。</summary>
-        DeclineRestoreAutosave = 6
+        DeclineRestoreAutosave = 6,
+
+        /// <summary><c>ApproveAlignYaw()</c>（「Z 軸を正面に」の実行）。</summary>
+        ApproveAlignYaw = 7
     }
 
     /// <summary>
@@ -59,6 +62,9 @@ namespace Mrocks.App.UI
     /// 使うと状態機械が警告して無視する（＝ボタンが死ぬ）。</description></item>
     /// <item><description><see cref="ConfirmReason.RestoreAutosave"/> … 復元は「保存」ではない。
     /// 「復元しない」は<b>ファイルを消す</b>ので、キャンセル（何もしない）と別物。</description></item>
+    /// <item><description><see cref="ConfirmReason.AlignYaw"/> … 「Z 軸を正面に」は
+    /// <b>ブロックのセル座標を変えない</b>ので保存の概念が無い。使うと B-1 と同じ形で
+    /// ダイアログが固まる（不変条件 I57）。</description></item>
     /// </list>
     /// </para>
     /// <para>
@@ -88,6 +94,13 @@ namespace Mrocks.App.UI
                 ConfirmReason.ResetOrigin =>
                     button == ConfirmButton.Primary
                         ? ConfirmDecisionKind.ApproveResetOrigin
+                        : ConfirmDecisionKind.None,
+
+                // 同じく「実行 / キャンセル」の 2 択（設計 02 §2.5.8 / 不変条件 I57）。
+                // 保存 / 破棄に落ちてはいけない（データは変わらないので保存の概念が無い）。
+                ConfirmReason.AlignYaw =>
+                    button == ConfirmButton.Primary
+                        ? ConfirmDecisionKind.ApproveAlignYaw
                         : ConfirmDecisionKind.None,
 
                 // 「復元する」/「復元しない」。どちらも意思表示なので Cancel にしない。

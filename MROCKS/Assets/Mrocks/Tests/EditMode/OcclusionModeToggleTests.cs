@@ -184,19 +184,105 @@ namespace Mrocks.Tests.EditMode
         // レイアウト
         // ------------------------------------------------------------------
 
-        /// <summary>既存要素（グリッド / 原点 / 保存 / 終了）が残っていること。</summary>
+        /// <summary>
+        /// パネルを組み立てる。<b>非アクティブで置かれた <see cref="ToolPanelView"/> は <c>Awake</c> が
+        /// 走らない</b>ので、テストからは「構築を促す」プロパティへ 1 度触る（既存テストと同じ前提）。
+        /// </summary>
+        private void EnsurePanelBuilt()
+        {
+            Assert.IsNotNull(_panel.GridToggle, "グリッド表示のトグル（構築の契機）");
+        }
+
+        /// <summary>既存要素（グリッド / 原点 / Z 軸を正面に / 保存 / 離脱 / 終了）が残っていること。</summary>
         [Test]
         public void Panel_KeepsExistingElements()
         {
-            Assert.IsNotNull(_panel.GridToggle, "グリッド表示のトグルが消えていない");
+            EnsurePanelBuilt();
 
-            string[] names = { "ResetOriginButton", "SaveButton", "LeaveButton", "QuitButton" };
+            string[] names =
+            {
+                "ResetOriginButton", "YawAlignButton", "SaveButton", "LeaveButton", "QuitButton"
+            };
             for (int i = 0; i < names.Length; i++)
             {
                 Assert.IsNotNull(
                     FindDeep(_root.transform, names[i]),
-                    $"{names[i]} が消えている（遮蔽トグルの追加でレイアウトを壊した）");
+                    $"{names[i]} が消えている（遮蔽トグル / 軸合わせボタンの追加でレイアウトを壊した）");
             }
+        }
+
+        /// <summary>
+        /// <b>「Z 軸を正面に」が押せて、<see cref="ToolPanelView.YawAlignRequested"/> が発火する。</b>
+        /// </summary>
+        /// <remarks>
+        /// <b>View は判断しない。</b>確認を挟むか（空ワールドか）は <c>AppRoot</c> が決めるので、
+        /// ここでは「要求が 1 回外へ出る」ことだけを固定する。
+        /// </remarks>
+        [Test]
+        public void Panel_YawAlignButton_RaisesYawAlignRequested()
+        {
+            EnsurePanelBuilt();
+
+            int requested = 0;
+            _panel.YawAlignRequested += () => requested++;
+
+            Transform button = FindDeep(_root.transform, "YawAlignButton");
+            Assert.IsNotNull(button, "YawAlignButton が無い");
+
+            button.GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+
+            Assert.AreEqual(1, requested, "YawAlignRequested が 1 回");
+        }
+
+        /// <summary>
+        /// <b>軸合わせボタンを足しても全ボタンがパネル高 520px に収まる</b>（設計 03 §3.4 の検算）。
+        /// </summary>
+        /// <remarks>
+        /// 「終了」ボタンの下端が 464px（<c>412 + 52</c>）で、パネル高 520px に対して余裕 56px。
+        /// レイアウトを崩したらここで落ちる。
+        /// </remarks>
+        [Test]
+        public void Panel_AllButtonsFitInsideThePanel()
+        {
+            EnsurePanelBuilt();
+
+            string[] names =
+            {
+                "ResetOriginButton", "YawAlignButton", "SaveButton", "LeaveButton", "QuitButton"
+            };
+
+            foreach (string name in names)
+            {
+                Transform button = FindDeep(_root.transform, name);
+                Assert.IsNotNull(button, $"{name} が無い");
+
+                var rect = (RectTransform)button;
+                float bottom = -rect.anchoredPosition.y;
+
+                Assert.GreaterOrEqual(bottom, 0f, $"{name} がパネル上端より外");
+                Assert.LessOrEqual(
+                    bottom + rect.rect.height,
+                    Mrocks.App.UI.ToolPanelView.PanelHeight,
+                    $"{name} の下端がパネルからはみ出している（{bottom + rect.rect.height}px）");
+            }
+        }
+
+        /// <summary>「Z 軸を正面に」は「原点を再設定」の直後に置かれる（同じ座標系の操作として隣接）。</summary>
+        [Test]
+        public void Panel_YawAlignButton_IsRightBelowResetOrigin()
+        {
+            EnsurePanelBuilt();
+
+            var reset = (RectTransform)FindDeep(_root.transform, "ResetOriginButton");
+            var yaw = (RectTransform)FindDeep(_root.transform, "YawAlignButton");
+
+            Assert.IsNotNull(reset);
+            Assert.IsNotNull(yaw);
+
+            Assert.Greater(-yaw.anchoredPosition.y, -reset.anchoredPosition.y,
+                "原点を再設定より下にある");
+            Assert.Less(-yaw.anchoredPosition.y, -reset.anchoredPosition.y + 100f,
+                "離れすぎていない（間に別のボタンを挟まない）");
         }
 
         private static Transform FindDeep(Transform root, string name)

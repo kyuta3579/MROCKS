@@ -426,6 +426,7 @@ Transform:
   - {fileID: 1868215697}
   - {fileID: 1452135971}
   - {fileID: 822940763}
+  - {fileID: 1332236892}
   m_Father: {fileID: 315384246}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &190589128
@@ -475,6 +476,67 @@ Transform:
   m_Children: []
   m_Father: {fileID: 162976975}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1001 &260776277
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 0}
+    m_Modifications:
+    - target: {fileID: 984354080134106425, guid: c2e00db6d2dfa42ac8d821db8d493a44, type: 3}
+      propertyPath: m_Name
+      value: MRUK
+      objectReference: {fileID: 0}
+    - target: {fileID: 984354080134106425, guid: c2e00db6d2dfa42ac8d821db8d493a44, type: 3}
+      propertyPath: m_IsActive
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 8047981335285221976, guid: c2e00db6d2dfa42ac8d821db8d493a44, type: 3}
+      propertyPath: m_LocalPosition.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 8047981335285221976, guid: c2e00db6d2dfa42ac8d821db8d493a44, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 8047981335285221976, guid: c2e00db6d2dfa42ac8d821db8d493a44, type: 3}
+      propertyPath: m_LocalPosition.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 8047981335285221976, guid: c2e00db6d2dfa42ac8d821db8d493a44, type: 3}
+      propertyPath: m_LocalRotation.w
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 8047981335285221976, guid: c2e00db6d2dfa42ac8d821db8d493a44, type: 3}
+      propertyPath: m_LocalRotation.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 8047981335285221976, guid: c2e00db6d2dfa42ac8d821db8d493a44, type: 3}
+      propertyPath: m_LocalRotation.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 8047981335285221976, guid: c2e00db6d2dfa42ac8d821db8d493a44, type: 3}
+      propertyPath: m_LocalRotation.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 8047981335285221976, guid: c2e00db6d2dfa42ac8d821db8d493a44, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 8047981335285221976, guid: c2e00db6d2dfa42ac8d821db8d493a44, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 8047981335285221976, guid: c2e00db6d2dfa42ac8d821db8d493a44, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.z
+      value: 0
+      objectReference: {fileID: 0}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: c2e00db6d2dfa42ac8d821db8d493a44, type: 3}
 --- !u!1 &280392906
 GameObject:
   m_ObjectHideFlags: 0
@@ -517,6 +579,7 @@ GameObject:
   m_Component:
   - component: {fileID: 315384246}
   - component: {fileID: 315384247}
+  - component: {fileID: 315384248}
   m_Layer: 0
   m_Name: MrocksRoot
   m_TagString: Untagged
@@ -561,6 +624,21 @@ MonoBehaviour:
   m_EditorClassIdentifier: MROCKS.App::Mrocks.App.Interaction.DeleteHighlightVisual
   _placement: {fileID: 139159781}
   _router: {fileID: 2124173905}
+--- !u!114 &315384248
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 315384245}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 61f06db6d27cb4afc9d286e0714f34fd, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: MROCKS.App::Mrocks.App.World.FloorSurfaceService
+  _providerSource: {fileID: 1332236893}
+  _feetReference: {fileID: 1622006099}
+  _notifyOnStatusChanged: 1
 --- !u!114 &332748648 stripped
 MonoBehaviour:
   m_CorrespondingSourceObject: {fileID: 6267690530596161800, guid: 0a7d2469f24041c4284c66706f84c45e, type: 3}
@@ -1438,6 +1516,52 @@ MeshFilter:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1284056442}
   m_Mesh: {fileID: 0}
+--- !u!1 &1332236891
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1332236892}
+  - component: {fileID: 1332236893}
+  m_Layer: 0
+  m_Name: MrukFloorSurfaceProvider
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1332236892
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1332236891}
+  serializedVersion: 2
+  m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 162976975}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1332236893
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1332236891}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 438ba68fcd7c044eb8a1db2c54912f60, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: MROCKS.Platform.Quest::Mrocks.Platform.Quest.Floor.MrukFloorSurfaceProvider
+  _feetReference: {fileID: 1622006099}
+  _logUnsupportedOnce: 1
 --- !u!1 &1360811562
 GameObject:
   m_ObjectHideFlags: 0
@@ -1954,6 +2078,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: MROCKS.App::Mrocks.App.Bootstrap.AppRoot
   _occlusionProviderSource: {fileID: 190589129}
   _lifecycleSource: {fileID: 1386889497}
+  _floorSurfaceProviderSource: {fileID: 1332236893}
   _router: {fileID: 2124173905}
   _placement: {fileID: 139159781}
   _worldRenderer: {fileID: 118687482}
@@ -1964,6 +2089,7 @@ MonoBehaviour:
   _statusBanner: {fileID: 8822622135559623302}
   _uiFollow: {fileID: 1868215696}
   _unsavedChangesWatcher: {fileID: 1452135970}
+  _floorService: {fileID: 315384248}
   _inputFocusGate: {fileID: 822940762}
   _enableOcclusionOnStart: 1
   _occlusionMode: 1
@@ -8920,3 +9046,4 @@ SceneRoots:
   - {fileID: 118687481}
   - {fileID: 1284056443}
   - {fileID: 315384246}
+  - {fileID: 260776277}

@@ -10,6 +10,7 @@
     "Oculus.Interaction.OVR",
     "Oculus.VR",
     "Meta.XR.EnvironmentDepth",
+    "meta.xr.mrutilitykit",
     "UnityEngine.UI",
     "UnityEngine.TestRunner"
   ],

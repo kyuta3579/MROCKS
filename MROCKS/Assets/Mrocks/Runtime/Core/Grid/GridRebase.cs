@@ -56,17 +56,33 @@ namespace Mrocks.Core.Grid
         /// 設計 02 §5.3 の実装シーケンス。原点を差し替え、全ブロックのセルを共通 delta で再配置する。
         /// </summary>
         /// <param name="world">対象ワールド。null は無視。</param>
-        /// <param name="newOrigin">新しい原点（床の点。y は 0 に落とす）。</param>
+        /// <param name="newOrigin">
+        /// 新しい原点（床の点）。<b><c>y</c> は「そのときの床の高さ」</b>としてそのまま使う
+        /// （呼び出し側 = <c>AppRoot.GetHeadPosition</c> が検出値を入れる）。<b>0 に落とさない。</b>
+        /// </param>
         /// <returns>全ブロックに適用したセル差分。変化なしなら <see cref="Int3.Zero"/>。</returns>
         /// <remarks>
+        /// <para>
         /// delta を先に計算してから原点を書き換える（順序を逆にすると delta が 0 になる）。
+        /// </para>
+        /// <para>
+        /// <b>y を保持する理由（不変条件 I48）:</b> 階段を上って原点を再設定すると
+        /// <c>delta.Y = Quantize(oldY - newY)</c> が負になり、1 階のブロックの <c>Cell.Y</c> も負になる。
+        /// 以前はここで <c>y = 0</c> に落としていたため、床が tracking space の y=0 に無い部屋で
+        /// 原点の高さが現実と合わなかった（<c>findings.md</c> §30）。
+        /// </para>
+        /// <para>
+        /// <b>非有限値だけ旧原点の y へ落とす。</b>壊れた入力 1 つで <c>Origin.y</c> を NaN にすると
+        /// 座標変換がすべて NaN になり、<b>ブロックが 1 個も描画されない</b>
+        /// （<c>findings.md</c> §22 と同種の障害）。XZ も同じ扱いにする。
+        /// </para>
         /// </remarks>
         public static Int3 RebaseWorld(WorldData world, Vector3 newOrigin)
         {
             if (world == null) return Int3.Zero;
 
             var oldFrame = world.Frame;
-            Vector3 normalizedOrigin = new Vector3(newOrigin.x, 0f, newOrigin.z);
+            Vector3 normalizedOrigin = Sanitize(newOrigin, oldFrame.Origin);
 
             // 1) delta を旧原点のまま計算する。
             Int3 delta = CellDelta(oldFrame.Origin, normalizedOrigin, oldFrame.YawDegrees);
@@ -79,6 +95,9 @@ namespace Mrocks.Core.Grid
             };
 
             // 3) 全ブロックへ同一 delta を適用する。
+            // ★Phase 23（ユーザー決定 2026-12-01）: 負の Cell.Y を許可したので、クランプしない。
+            // クランプすると「2 階へ原点を移した瞬間に 1 階のブロックが Cell.Y = 0 に潰れて重なる」
+            // （設計 02 §5.6 例 7 / H12）。一様性（§5.4）を保つには全ブロックに同じ delta を足すだけにする。
             if (world.Blocks != null)
             {
                 for (int i = 0; i < world.Blocks.Count; i++)
@@ -86,20 +105,25 @@ namespace Mrocks.Core.Grid
                     var block = world.Blocks[i];
                     if (block == null) continue;
 
-                    Int3 shifted = block.Cell + delta;
-                    if (shifted.Y < 0)
-                    {
-                        // 設計 02 §5.3: 本来発生しない（両原点とも y=0）。発生したら記録してクランプ。
-                        Debug.LogError(
-                            $"[MROCKS] GridRebase: block {i} の cell.Y が負になりました {block.Cell} + {delta}。0 にクランプします。");
-                        shifted.Y = 0;
-                    }
-
-                    block.Cell = shifted;
+                    block.Cell = block.Cell + delta;
                 }
             }
 
             return delta;
         }
+
+        /// <summary>
+        /// 新しい原点を「使える値」に整える。<b>非有限値だけ</b> <paramref name="fallback"/> へ落とす。
+        /// </summary>
+        /// <remarks>
+        /// <b>y を 0 に落とさないのが要点。</b>ここで 0 に落とすと、床が tracking space の y=0 に
+        /// 無い部屋で原点の高さが現実と合わない（<c>findings.md</c> §30 の不具合そのもの）。
+        /// 非有限値のときだけ旧原点の値を使う（壊れた入力でワールド全体を NaN にしない）。
+        /// </remarks>
+        private static Vector3 Sanitize(Vector3 candidate, Vector3 fallback)
+            => new Vector3(
+                float.IsNaN(candidate.x) || float.IsInfinity(candidate.x) ? fallback.x : candidate.x,
+                float.IsNaN(candidate.y) || float.IsInfinity(candidate.y) ? fallback.y : candidate.y,
+                float.IsNaN(candidate.z) || float.IsInfinity(candidate.z) ? fallback.z : candidate.z);
     }
 }

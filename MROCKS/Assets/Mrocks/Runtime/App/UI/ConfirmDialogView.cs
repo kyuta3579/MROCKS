@@ -99,9 +99,9 @@ namespace Mrocks.App.UI
             _primaryButton.GetComponentInChildren<Text>().text = PrimaryLabelFor(reason);
             _secondaryButton.GetComponentInChildren<Text>().text = SecondaryLabelFor(reason);
 
-            // ResetOrigin は「実行 / キャンセル」の 2 択。RestoreAutosave は「復元する / 復元しない」の
-            // 2 択で、どちらもユーザーの意思を必要とする。Leave / Quit は 3 択。
-            // ここも網羅 switch で書く（`reason != ResetOrigin` の否定形は
+            // ResetOrigin と AlignYaw は「実行 / キャンセル」の 2 択。RestoreAutosave は
+            // 「復元する / 復元しない」の 2 択で、どちらもユーザーの意思を必要とする。
+            // Leave / Quit は 3 択。ここも網羅 switch で書く（`reason != ResetOrigin` の否定形は
             // 「新しい理由が黙って副ボタン付きになる」既定値になる。FIX-A）。
             _secondaryButton.gameObject.SetActive(HasSecondaryButton(reason));
             _cancelButton.gameObject.SetActive(true);
@@ -121,12 +121,13 @@ namespace Mrocks.App.UI
             _secondaryButton.onClick.Invoke();
         }
 
-        /// <summary>副ボタンを出すか。<c>ResetOrigin</c> だけが「実行 / キャンセル」の 2 択。</summary>
+        /// <summary>副ボタンを出すか。<c>ResetOrigin</c> と <c>AlignYaw</c> が「実行 / キャンセル」の 2 択。</summary>
         private static bool HasSecondaryButton(ConfirmReason reason)
         {
             return reason switch
             {
                 ConfirmReason.ResetOrigin => false,
+                ConfirmReason.AlignYaw => false,
                 ConfirmReason.RestoreAutosave => true,
                 ConfirmReason.QuitApplication => true,
                 ConfirmReason.LeaveWorldEditing => true
@@ -144,6 +145,7 @@ namespace Mrocks.App.UI
             return reason switch
             {
                 ConfirmReason.ResetOrigin => "実行",
+                ConfirmReason.AlignYaw => "実行",
                 ConfirmReason.RestoreAutosave => "復元する",
                 ConfirmReason.QuitApplication => "保存して終了",
                 ConfirmReason.LeaveWorldEditing => "保存して終了"
@@ -161,6 +163,9 @@ namespace Mrocks.App.UI
             {
                 ConfirmReason.RestoreAutosave => "復元しない",
                 ConfirmReason.ResetOrigin => "保存せずに終了",
+                // 副ボタンは出さない（HasSecondaryButton == false）が、網羅のため値を置く。
+                // GetComponentInChildren で取得されるので null にしない。
+                ConfirmReason.AlignYaw => "保存せずに終了",
                 ConfirmReason.QuitApplication => "保存せずに終了",
                 ConfirmReason.LeaveWorldEditing => "保存せずに終了"
             };
@@ -180,6 +185,13 @@ namespace Mrocks.App.UI
 
                 ConfirmReason.ResetOrigin =>
                     "原点を現在位置に設定し直します。\nブロックは最大 0.25m 移動します。よろしいですか？",
+
+                // 「セル座標は変わりません」だけだと「何も動かない」と誤解される。
+                // 実際には Origin からの距離に比例して動く（5m 先を 90° で約 7.07m）。
+                // 3 行 = 72px に収める（ConfirmDialogView のメッセージ欄の上限）。
+                ConfirmReason.AlignYaw =>
+                    "Z 軸を正面に合わせます。\n置いたブロックは回転して動きます。\n" +
+                    "元に戻すボタンはありません。",
 
                 // 「保存済みを読み込むと反映できます」のような嘘を書かない。
                 // オートセーブは worlds/ とは別ファイルで、復元はこのボタンでしか起きない。

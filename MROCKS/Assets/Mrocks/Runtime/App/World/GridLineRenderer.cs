@@ -52,7 +52,20 @@ namespace Mrocks.App.World
     /// </para>
     /// <para>
     /// <b>yaw は Transform の回転で表現する。</b>線分はフレームローカル座標で持つので、
-    /// <see cref="Rebuild"/> で yaw が変わってもメッシュを作り直さない。
+    /// <b>床ポリゴンが無い（矩形の）とき</b>は <see cref="Rebuild(GridFrame)"/> で yaw が変わっても
+    /// メッシュを作り直さない（±10m の正方形はフレームローカルで固定。Transform の回転だけで正しい）。
+    /// </para>
+    /// <para>
+    /// <b>床ポリゴンが与えられたら、その内側にクリップする</b>（設計 03 §1.6.5。2026-12-01）。
+    /// 作り直すのは<b>ポリゴンの指紋が変わったとき</b>と、<b>ポリゴンがある状態で yaw が変わったとき</b>
+    /// （不変条件 I41）。原点だけの変更では作り直さない。
+    /// </para>
+    /// <para>
+    /// <b>なぜ「ポリゴンがあるときだけ」yaw で作り直すか（設計 02 §2.5.7 / 不変条件 D38）:</b>
+    /// クリップ形状はワールドの床ポリゴンを <see cref="GridFrame.WorldToLocal"/> でローカルへ落として
+    /// 作るので、<b>yaw が変わればローカル形状も回る</b>。指紋はワールド座標で取るため yaw の変化を
+    /// 見ておらず、以前は「回してもクリップ形状が古いまま残る = グリッドが現実の床からずれる」バグだった。
+    /// 矩形はローカルで固定なので該当しない（作り直すと押すたびに 162 本を再生成する無駄になる）。
     /// </para>
     /// </remarks>
     [DisallowMultipleComponent]
@@ -111,6 +124,36 @@ namespace Mrocks.App.World
 
         private GridFrame _frame;
         private int _lineCount;
+
+        /// <summary>
+        /// 直近にメッシュを作ったときの床ポリゴンの指紋（ワールド XZ）。
+        /// <see cref="FloorPolygonFingerprint.None"/>（0）= 矩形（床未検出）。
+        /// </summary>
+        /// <remarks>
+        /// <b>指紋が変わったときだけメッシュを作り直す</b>（設計 03 §1.6.5.4 / 不変条件 I41）。
+        /// 原点再設定のたびに 162 本を再生成すると、原点を動かす操作が重くなる。
+        /// <b>yaw はワールド座標の指紋に出ない</b>ので、ポリゴンがあるときは別に
+        /// <see cref="_builtYawDegrees"/> で判定する（設計 02 §2.5.7）。
+        /// </remarks>
+        private int _polygonFingerprint = FloorPolygonFingerprint.None;
+
+        /// <summary>
+        /// 直近にメッシュを作ったときの yaw（度）。<b>ポリゴンがあるときだけ意味を持つ。</b>
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>クリップ形状は yaw に依存する</b>（<see cref="ToLocalPolygon"/> が
+        /// <see cref="GridFrame.WorldToLocal"/> でローカルへ落とすため）。ワールド座標の指紋だけを見ると
+        /// yaw の変化を見落とし、<b>グリッドが現実の床からずれる</b>（設計 02 §2.5.7）。
+        /// </para>
+        /// <para>
+        /// <b>作り直したときだけ更新する。</b>毎回更新すると、矩形のときに「yaw が変わった」と
+        /// 判定し続ける状態が残り、次にポリゴンが来たときの判定が読めなくなる。
+        /// 初期値 <c>0</c> は <see cref="GridFrame.Default"/> の yaw と同じで、
+        /// 初回は <c>_majorMesh == null</c> で必ず作るので問題ない。
+        /// </para>
+        /// </remarks>
+        private float _builtYawDegrees;
 
         /// <summary>現在のグリッド線が従っている座標系。</summary>
         public GridFrame Frame => _frame;
@@ -179,9 +222,43 @@ namespace Mrocks.App.World
         /// </summary>
         /// <remarks>
         /// <b>メッシュは 1 度しか作らない。</b>線分はフレームローカル座標なので、原点と yaw は
-        /// Transform で表現でき、作り直しが要らない。
+        /// Transform で表現でき、作り直しが要らない（この経路は<b>矩形</b>に戻すので、
+        /// yaw の変化でも作り直さない。設計 02 §2.5.7）。
+        /// <b>床ポリゴンを渡したい場合は
+        /// <see cref="Rebuild(GridFrame, IReadOnlyList{Vector2})"/> を使う</b>。
         /// </remarks>
-        public void Rebuild(GridFrame frame)
+        public void Rebuild(GridFrame frame) => RebuildInternal(frame, null);
+
+        /// <summary>
+        /// 座標系に合わせて再生成し、グリッドを<b>床ポリゴンの内側にクリップ</b>する。設計 03 §1.6.5.4。
+        /// </summary>
+        /// <param name="frame">採用する座標系。</param>
+        /// <param name="floorPolygonWorldXZ">
+        /// 床のポリゴン（<b>ワールド XZ</b>）。<c>null</c> / 3 点未満なら矩形のグリッドへ戻す。
+        /// </param>
+        /// <remarks>
+        /// <para>
+        /// <b>ポリゴンの指紋が変わったときだけメッシュを作り直す</b>（不変条件 I41）。
+        /// 原点だけの変更では Transform だけが動く（既存の設計意図を維持）。
+        /// </para>
+        /// <para>
+        /// <b>ポリゴンがある状態で yaw が変わったときも作り直す</b>（設計 02 §2.5.7 / D38）。
+        /// ローカルへ落としてからクリップするので、yaw が変わればクリップ形状も回る。
+        /// </para>
+        /// <para>
+        /// <b>ワールド → ローカルの変換は入口で 1 回だけ。</b>出力はこれまでどおりフレームローカル座標で、
+        /// Transform が原点・yaw を表現する（不変条件 I43）。
+        /// </para>
+        /// <para>
+        /// <b>線が 0 本でも正常</b>（<see cref="LineCount"/> が 0・例外なし・トーストなし。不変条件 I42）。
+        /// 狭い床に立っても異常ではないので、矩形へフォールバックしない（設計 03 §1.6.5.5）。
+        /// </para>
+        /// </remarks>
+        public void Rebuild(GridFrame frame, IReadOnlyList<Vector2> floorPolygonWorldXZ)
+            => RebuildInternal(frame, floorPolygonWorldXZ);
+
+        /// <summary>両方の <see cref="Rebuild(GridFrame)"/> が通る共通経路。</summary>
+        private void RebuildInternal(GridFrame frame, IReadOnlyList<Vector2> polygonWorldXZ)
         {
             EnsureComponents();
 
@@ -192,15 +269,31 @@ namespace Mrocks.App.World
             transform.position = frame.Origin;
             transform.rotation = Quaternion.Euler(0f, frame.YawDegrees, 0f);
 
-            if (_majorMesh == null)
+            // ★ここが「床に合わせる」の変更点。指紋が変わったときだけメッシュを作り直す。
+            // ワールド座標のまま指紋を取るのは、原点再設定で無駄に作り直さないため（§1.6.5.4）。
+            int fingerprint = FloorPolygonFingerprint.Of(polygonWorldXZ);
+            bool polygonChanged = fingerprint != _polygonFingerprint;
+
+            // クリップ形状は yaw に依存する（ToLocalPolygon が WorldToLocal を掛ける）。
+            // ただし矩形はフレームローカルで固定なので、Transform の回転だけで正しくなる。
+            // → yaw で作り直すのは「ポリゴンがあるときだけ」（設計 02 §2.5.7 / D38）。
+            bool hasPolygon = polygonWorldXZ != null && polygonWorldXZ.Count >= 3;
+            bool yawChanged = hasPolygon && !Mathf.Approximately(_builtYawDegrees, frame.YawDegrees);
+
+            if (_majorMesh == null || polygonChanged || yawChanged)
             {
-                BuildMeshes();
+                BuildMeshes(polygonWorldXZ);
+                _polygonFingerprint = fingerprint;
+
+                // 作り直したときだけ更新する（矩形のときは触らない）。
+                if (hasPolygon) _builtYawDegrees = frame.YawDegrees;
             }
 
             // 補助線の GameObject も原点・yaw に追従させる（子なので Transform は自動だが、
             // 生成直後は親の Transform を継承しないため明示的に合わせる）。
             SyncMinorTransform();
 
+            // 線が 0 本でもマテリアルは用意する（次に床が広がったとき作り直さないため。§1.6.5.5）。
             EnsureMaterials();
         }
 
@@ -297,11 +390,38 @@ namespace Mrocks.App.World
             _minorObject.transform.localScale = Vector3.one;
         }
 
-        /// <summary>主線・補助線の 2 メッシュを作る（1 度だけ）。</summary>
-        private void BuildMeshes()
+        /// <summary>
+        /// 主線・補助線の 2 メッシュを作る。床ポリゴンがあればその内側にクリップする。
+        /// </summary>
+        /// <param name="polygonWorldXZ">
+        /// 床のポリゴン（ワールド XZ）。<c>null</c> / 3 点未満なら矩形（従来どおり）。
+        /// </param>
+        /// <remarks>
+        /// <b>ワールド → フレームローカルの変換はここで行う。</b>変換規則は <see cref="GridFrame"/> に
+        /// 任せ（<see cref="GridFrame.WorldToLocal"/>）、このクラスは 2 か所目の変換式を持たない。
+        /// 高さは <c>frame.Origin.y</c> に落とす（クリップは XZ の 2D 判定。1mm の浮かせは
+        /// <see cref="GridMeshBuilder.CreateRibbon"/> が担う）。
+        /// </remarks>
+        private void BuildMeshes(IReadOnlyList<Vector2> polygonWorldXZ = null)
         {
-            List<Vector3> majorSegments = GridLineSpec.BuildMajorSegments();
-            List<Vector3> minorSegments = GridLineSpec.BuildMinorSegments();
+            List<Vector2> polygonLocalXZ = ToLocalPolygon(polygonWorldXZ);
+
+            List<Vector3> majorSegments = GridLineClipper.BuildClippedSegments(
+                polygonLocalXZ,
+                GridLineSpec.HalfSizeMetersX,
+                GridLineSpec.HalfSizeMetersZ,
+                GridSpec.DisplayLineStepMeters,
+                majorOnly: true);
+
+            List<Vector3> minorSegments = GridLineClipper.BuildClippedSegments(
+                polygonLocalXZ,
+                GridLineSpec.HalfSizeMetersX,
+                GridLineSpec.HalfSizeMetersZ,
+                GridSpec.DisplayLineStepMeters,
+                majorOnly: false);
+
+            DestroyMesh(ref _majorMesh, _meshFilter);
+            DestroyMesh(ref _minorMesh, _minorMeshFilter);
 
             _majorMesh = BuildMesh(
                 majorSegments, GridSpec.DisplayMajorLineWidthMeters, "MROCKS/GridLinesMajor");
@@ -315,6 +435,24 @@ namespace Mrocks.App.World
             if (_minorMeshFilter != null) _minorMeshFilter.sharedMesh = _minorMesh;
 
             BuildCount++;
+        }
+
+        /// <summary>ワールド XZ のポリゴンをフレームローカル XZ へ落とす。<c>null</c> なら <c>null</c>。</summary>
+        private List<Vector2> ToLocalPolygon(IReadOnlyList<Vector2> polygonWorldXZ)
+        {
+            if (polygonWorldXZ == null || polygonWorldXZ.Count < 3) return null;
+
+            float height = _frame.Origin.y;
+            var local = new List<Vector2>(polygonWorldXZ.Count);
+
+            for (int i = 0; i < polygonWorldXZ.Count; i++)
+            {
+                Vector2 world = polygonWorldXZ[i];
+                Vector3 point = _frame.WorldToLocal(new Vector3(world.x, height, world.y));
+                local.Add(new Vector2(point.x, point.z));
+            }
+
+            return local;
         }
 
         private Mesh BuildMesh(List<Vector3> segments, float ribbonWidth, string meshName)

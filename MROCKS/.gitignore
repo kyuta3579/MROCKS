@@ -66,3 +66,7 @@ tmpinst-dir.stamp
 # Meta XR SDK がビルド時に生成する Input Action バインディング
 /RuntimeActionBindings.json
 /Assets/StreamingAssets/RuntimeActionBindings.json
+
+# Unity Test Framework が PlayMode 実行時に生成する一時シーン
+/Assets/InitTestScene*.unity
+/Assets/InitTestScene*.unity.meta

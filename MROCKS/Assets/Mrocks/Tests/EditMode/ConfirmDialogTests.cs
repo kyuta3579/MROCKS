@@ -97,7 +97,8 @@ namespace Mrocks.Tests.EditMode
             foreach (ConfirmReason reason in new[]
                      {
                          ConfirmReason.LeaveWorldEditing, ConfirmReason.QuitApplication,
-                         ConfirmReason.ResetOrigin, ConfirmReason.RestoreAutosave
+                         ConfirmReason.ResetOrigin, ConfirmReason.RestoreAutosave,
+                         ConfirmReason.AlignYaw
                      })
             {
                 Assert.AreEqual(
@@ -199,6 +200,72 @@ namespace Mrocks.Tests.EditMode
             {
                 Object.DestroyImmediate(root);
             }
+        }
+
+        /// <summary>
+        /// <b><c>AlignYaw</c> は「実行 / キャンセル」の 2 択で、ブロックが回ることを文言で伝える。</b>
+        /// </summary>
+        /// <remarks>
+        /// <b>「セル座標は変わりません」だけだと「何も動かない」と誤解される。</b>
+        /// 実際には <c>Origin</c> からの距離に比例して動く（5m 先を 90° で約 7.07m）。
+        /// 不変条件 I57。
+        /// </remarks>
+        [Test]
+        public void Dialog_AlignYaw_ShowsExecuteWithNoSecondary()
+        {
+            var root = new GameObject("DialogTest");
+            try
+            {
+                var dialog = root.AddComponent<ConfirmDialogView>();
+                dialog.Show(ConfirmReason.AlignYaw);
+
+                Assert.AreEqual("実行", dialog.PrimaryLabel);
+                Assert.AreEqual(ConfirmReason.AlignYaw, dialog.Reason);
+                Assert.IsFalse(dialog.IsSecondaryVisible, "「実行 / キャンセル」の 2 択");
+
+                StringAssert.Contains("回転して動きます", dialog.MessageText,
+                    "データは変わらないが見た目は動くことを伝える（無言で動かさない）");
+                StringAssert.Contains("元に戻すボタンはありません", dialog.MessageText,
+                    "取り消せないことが実行前に分かるようにする");
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// <b>軸合わせのキャンセルでは承認が発火しない</b>（不変条件 I57）。
+        /// </summary>
+        [Test]
+        public void AlignYaw_Cancel_DoesNotFireApproved()
+        {
+            int approved = 0;
+            _machine.YawAlignApproved += () => approved++;
+
+            _machine.RequestAlignYaw();
+            Assert.AreEqual(ConfirmReason.AlignYaw, _machine.Modal, "確認が開く");
+
+            ConfirmDecisionApplier.Apply(_machine, ConfirmReason.AlignYaw, ConfirmButton.Cancel);
+
+            Assert.IsFalse(_machine.IsConfirming);
+            Assert.AreEqual(0, approved, "キャンセルで yaw を変えない");
+            Assert.AreEqual(AppState.WorldEditing, _machine.State, "編集モードに留まる");
+        }
+
+        /// <summary><see cref="AppStateMachine.ResolveConfirm"/> は <c>AlignYaw</c> でも拒否される。</summary>
+        [Test]
+        public void Machine_ResolveConfirm_OnAlignYaw_IsStillRejected()
+        {
+            _machine.RequestAlignYaw();
+
+            LogAssert.Expect(LogType.Warning,
+                new System.Text.RegularExpressions.Regex(
+                    "\\[MROCKS\\] AppStateMachine: ResolveConfirm.*"));
+
+            _machine.ResolveConfirm(save: true, discard: false);
+
+            Assert.AreEqual(ConfirmReason.AlignYaw, _machine.Modal, "確認は開いたまま");
         }
 
         /// <summary>Leave の主ボタンは従来の文言のまま。</summary>

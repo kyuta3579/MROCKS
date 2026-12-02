@@ -47,6 +47,15 @@ namespace Mrocks.App.World
         private BlockViewPool _pool;
         private WorldData _world;
 
+        /// <summary>直近の <see cref="Render"/> で採用した床（グリッドのクリップに使う）。null なら矩形。</summary>
+        /// <remarks>
+        /// <b>WorldRenderer は床を「知らない」ままにする。</b>呼び出し元（<c>AppRoot</c>）が
+        /// <c>FloorSurfaceService</c> から受け取って <see cref="SetFloor"/> で渡す。
+        /// ここで <see cref="Mrocks.Platform.IFloorSurfaceProvider"/> を引くと、
+        /// 描画層がプラットフォーム層を知ることになる（設計 01 §1.1 の依存方向）。
+        /// </remarks>
+        private FloorRegion _floor;
+
         /// <summary><see cref="_pool"/> を作ったときの親。<see cref="_blocksRoot"/> が
         /// 差し替わったらプールも作り直すための記録（子は古い親の下に残るため）。</summary>
         private Transform _poolRoot;
@@ -162,32 +171,48 @@ namespace Mrocks.App.World
 
             // 手順 2/3/5: Frame を採用し、グリッド線と原点マーカーを合わせる。
             // ★ここで何が起きてもブロックの描画結果は変えない（例外を外へ出さない）。
-            ApplyFrameDecorations(world.Frame);
+            ApplyFrameDecorations(world.Frame, _floor);
         }
+
+        /// <summary>
+        /// グリッドをクリップする床を設定する（<c>AppRoot</c> が <c>FloorSurfaceService</c> から受け取って呼ぶ）。
+        /// </summary>
+        /// <param name="floor">床。<c>null</c> なら矩形のグリッドへ戻す。</param>
+        /// <remarks>
+        /// <para>
+        /// <b>その場でグリッドを作り直す。</b>床はセッションを持たない（「部屋の事実」）ので、
+        /// ワールドの有無と独立に反映する必要がある（設計 01 §5.8.1 / 設計 02 §2.4.1）。
+        /// </para>
+        /// <para>
+        /// <b>失敗しても例外を外へ出さない。</b>グリッドは「配置の目安」であり、
+        /// ここで投げると床が届いた瞬間にブロック描画が止まる（`findings.md` §22 の再発防止）。
+        /// </para>
+        /// </remarks>
+        public void SetFloor(FloorRegion floor)
+        {
+            _floor = floor?.IsValid == true ? floor : null;
+
+            EnsureReferences();
+            if (_world != null) ApplyFrameDecorations(_world.Frame, _floor);
+            else if (_gridLines != null) RebuildGrid(GridFrame.Default, _floor);
+        }
+
+        /// <summary>直近に <see cref="SetFloor"/> / <see cref="Render"/> で採用した床。null なら矩形。</summary>
+        public FloorRegion Floor => _floor;
 
         /// <summary>
         /// グリッド線・原点マーカーを Frame に合わせる。<b>失敗しても例外を外へ出さない</b>。
         /// </summary>
         /// <remarks>
-        /// <see cref="GridLineRenderer.Rebuild"/> と <see cref="OriginMarkerRenderer.Rebuild"/> は
+        /// <see cref="GridLineRenderer.Rebuild(GridFrame, IReadOnlyList{Vector2})"/> と
+        /// <see cref="OriginMarkerRenderer.Rebuild"/> は
         /// マテリアルを作れない場合に例外を投げない設計に変えてあるが、
         /// <b>将来どちらかが投げてもブロック描画を巻き添えにしない</b>ための二重の防御。
+        /// <b>この隔離は絶対に外さない</b>（実機 2026-11-29 の不具合 <c>findings.md</c> §22 の再発防止）。
         /// </remarks>
-        private void ApplyFrameDecorations(GridFrame frame)
+        private void ApplyFrameDecorations(GridFrame frame, FloorRegion floor = null)
         {
-            if (_gridLines != null)
-            {
-                try
-                {
-                    _gridLines.Rebuild(frame);
-                }
-                catch (System.Exception e)
-                {
-                    Debug.LogError(
-                        $"[MROCKS] {nameof(WorldRenderer)} : グリッド線の再生成に失敗しました。" +
-                        " ブロックの描画は継続します。\n" + e);
-                }
-            }
+            RebuildGrid(frame, floor);
 
             if (_originMarker != null)
             {
@@ -201,6 +226,31 @@ namespace Mrocks.App.World
                         $"[MROCKS] {nameof(WorldRenderer)} : 原点マーカーの再生成に失敗しました。" +
                         " ブロックの描画は継続します。\n" + e);
                 }
+            }
+        }
+
+        /// <summary>グリッド線を Frame と床に合わせる。<b>例外を外へ出さない。</b></summary>
+        private void RebuildGrid(GridFrame frame, FloorRegion floor)
+        {
+            if (_gridLines == null) return;
+
+            try
+            {
+                // 床が無ければ矩形（既存の挙動）。床があればポリゴンでクリップされる。
+                if (floor != null && floor.IsValid)
+                {
+                    _gridLines.Rebuild(frame, floor.BoundaryXZ);
+                }
+                else
+                {
+                    _gridLines.Rebuild(frame);
+                }
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogError(
+                    $"[MROCKS] {nameof(WorldRenderer)} : グリッド線の再生成に失敗しました。" +
+                    " ブロックの描画は継続します。\n" + e);
             }
         }
 
@@ -230,10 +280,14 @@ namespace Mrocks.App.World
         public bool IsGridVisible => _gridLines != null && _gridLines.IsVisible;
 
         /// <summary>グリッド線・原点マーカーを Frame に合わせ直す（原点再設定の直後に呼ぶ）。</summary>
+        /// <remarks>
+        /// <b>床ポリゴンは変わらない前提。</b>原点が動くだけなので
+        /// <see cref="GridLineRenderer"/> はメッシュを作り直さず Transform だけ動かす（不変条件 I41）。
+        /// </remarks>
         public void RefreshFrame(GridFrame frame)
         {
             EnsureReferences();
-            ApplyFrameDecorations(frame);
+            ApplyFrameDecorations(frame, _floor);
         }
 
         // ------------------------------------------------------------------

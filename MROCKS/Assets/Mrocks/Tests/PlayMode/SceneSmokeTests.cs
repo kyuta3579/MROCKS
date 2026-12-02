@@ -9,6 +9,7 @@ namespace Mrocks.Tests.PlayMode
     using Mrocks.App.Bootstrap;
     using Mrocks.App.UI;
     using Mrocks.Core.Session;
+    using Mrocks.Core.Spec;
 
     /// <summary>
     /// シーンを読み込んで数フレーム回す最小のスモークテスト。設計 04 §3.3。
@@ -288,6 +289,126 @@ namespace Mrocks.Tests.PlayMode
             Assert.That(dialog.IsVisible, Is.False, "起動直後に確認ダイアログを出さないこと。");
         }
 
+        // ------------------------------------------------------------------
+        // パネルの重なり回避（設計 03 §3.8、Phase 21 / T23-4・T23-5）
+        // ------------------------------------------------------------------
+
+        /// <summary>
+        /// <b>起動時の復元確認が、起動パネルと重ならない位置に出ること。</b>
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>設計 03 §3.8.1 の実害 1 の回帰。</b>旧実装は <c>PlaceInFront(_confirmDialog, 0.7f)</c>
+        /// の固定配置で、1.5m 先の起動パネル（0.672m 幅）の<b>中央を覆っていた</b>。
+        /// ここでは <c>AppRoot.OnConfirmRequested</c> が <see cref="PanelSlotPlanner"/> を通す経路を
+        /// <b>実シーンで</b>通し、<see cref="PanelSlot.Overlaps"/> で重ならないことを確かめる。
+        /// </para>
+        /// <para>
+        /// <b><c>RequestRestoreAutosave</c> を直接叩く理由:</b>オートセーブの有無はユーザーの
+        /// 保存ディレクトリに依存する。テストで「オートセーブがある状態」を作ると、
+        /// 他テストのファイルを壊す恐れがある。復元確認は<b>起動メニューでだけ</b>開ける
+        /// 確認なので、状態機械の窓口から開くのが実経路と同じ。
+        /// </para>
+        /// <para>
+        /// <b>後始末を必ずする。</b>PlayMode は 1 シーンを使い回すので、確認を開いたままにすると
+        /// 後続のテストが <c>ConfirmDialog</c> を見つけて落ちる（Phase 7 で実測済み）。
+        /// </para>
+        /// </remarks>
+        [UnityTest]
+        public IEnumerator RestoreAutosaveDialog_DoesNotOverlapStartupPanel()
+        {
+            var appRoot = Object.FindAnyObjectByType<AppRoot>();
+            var dialog = Object.FindAnyObjectByType<ConfirmDialogView>(FindObjectsInactive.Include);
+            var startup = Object.FindAnyObjectByType<StartupPanelView>(FindObjectsInactive.Include);
+
+            Assert.That(appRoot, Is.Not.Null);
+            Assert.That(dialog, Is.Not.Null, "ConfirmDialogView がシーンにありません。");
+            Assert.That(startup, Is.Not.Null, "StartupPanelView がシーンにありません。");
+
+            for (int i = 0; i < 10; i++) yield return null;
+
+            // 起動メニューへ戻して前提を揃える（前のテストが編集モードのまま終わる可能性がある）。
+            yield return ReturnToStartupMenu(appRoot);
+
+            Assert.That(appRoot.StateMachine.State, Is.EqualTo(AppState.StartupMenu), "前提: 起動メニュー");
+            Assert.That(startup.IsVisible, Is.True, "前提: 起動パネルが表示中");
+
+            // 実 UI 経路: 状態機械 → ConfirmRequested → AppRoot.OnConfirmRequested。
+            Assert.That(appRoot.StateMachine.RequestRestoreAutosave("test-world-not-on-disk"),
+                Is.True, "前提: 起動メニューで復元確認を開ける");
+            yield return null;
+
+            Assert.That(dialog.IsVisible, Is.True, "確認ダイアログが出ていない");
+            Assert.That(dialog.Reason, Is.EqualTo(ConfirmReason.RestoreAutosave));
+
+            GameObject eyeObject = GameObject.Find("/OVRCameraRig/TrackingSpace/CenterEyeAnchor");
+            Assert.That(eyeObject, Is.Not.Null, "CenterEyeAnchor が見つかりません。");
+            Transform eye = eyeObject.transform;
+
+            PanelSlot startupSlot = PanelSlot.Create(
+                startup.name, eye.position, eye.forward, startup.transform.position,
+                startup.WorldWidthMeters, startup.WorldHeightMeters);
+
+            PanelSlot dialogSlot = PanelSlot.Create(
+                dialog.name, eye.position, eye.forward, dialog.transform.position,
+                dialog.WorldWidthMeters, dialog.WorldHeightMeters);
+
+            Assert.That(startupSlot.HalfYawDegrees, Is.GreaterThan(5f),
+                $"起動パネルの視角が小さすぎます（幅 {startup.WorldWidthMeters:0.00}m）。" +
+                "WorldWidthMeters が実寸を返していない可能性があります。");
+
+            Assert.That(dialogSlot.DistanceMeters, Is.GreaterThan(0f), "確認ダイアログが目の前に無い");
+
+            Assert.That(dialogSlot.Overlaps(startupSlot), Is.False,
+                $"復元確認（{dialogSlot.CenterYawDegrees:0.0}° ± {dialogSlot.HalfYawDegrees:0.0}° / " +
+                $"{dialogSlot.DistanceMeters:0.00}m）が起動パネル" +
+                $"（{startupSlot.CenterYawDegrees:0.0}° ± {startupSlot.HalfYawDegrees:0.0}° / " +
+                $"{startupSlot.DistanceMeters:0.00}m）と重なっています。" +
+                "AppRoot.OnConfirmRequested が PlacePanelAvoidingOverlap を経由していません。");
+
+            // 後始末: 確認を閉じて起動メニューへ戻す（PlayMode は 1 シーンを使い回す）。
+            dialog.CancelButton.onClick.Invoke();
+            yield return null;
+
+            Assert.That(dialog.IsVisible, Is.False, "後始末: 確認ダイアログが閉じていない");
+        }
+
+        /// <summary>
+        /// 起動メニューへ戻す（後始末用）。<b>開いている確認は閉じる。</b>
+        /// </summary>
+        /// <remarks>
+        /// <b>PlayMode は 1 シーンを使い回す。</b>確認ダイアログや編集モードを残したまま次のテストへ
+        /// 進むと、後続の <c>ConfirmDialog_IsHidden_AtStartup</c> などが「起動直後にダイアログが
+        /// 開いている」で落ちる（Phase 7 で実測済み）。
+        /// </remarks>
+        private static IEnumerator ReturnToStartupMenu(AppRoot appRoot)
+        {
+            if (appRoot == null || appRoot.StateMachine == null) yield break;
+
+            if (appRoot.StateMachine.IsConfirming)
+            {
+                var open = Object.FindAnyObjectByType<ConfirmDialogView>(FindObjectsInactive.Include);
+                if (open != null) open.CancelButton.onClick.Invoke();
+
+                yield return null;
+            }
+
+            if (appRoot.StateMachine.State == AppState.WorldEditing)
+            {
+                appRoot.RequestLeaveWorld();
+                yield return null;
+
+                var leave = Object.FindAnyObjectByType<ConfirmDialogView>(FindObjectsInactive.Include);
+                if (leave != null && leave.IsVisible && leave.Reason == ConfirmReason.LeaveWorldEditing)
+                {
+                    // 「保存せずに終了」= 副ボタン（変更を破棄して起動メニューへ）。
+                    leave.InvokeSecondary();
+                }
+
+                yield return null;
+            }
+        }
+
         [UnityTest]
         public IEnumerator PlatformImplementations_AreResolved()
         {
@@ -298,6 +419,20 @@ namespace Mrocks.Tests.PlayMode
 
             Assert.That(appRoot.OcclusionProvider, Is.Not.Null, "IOcclusionProvider 未配線");
             Assert.That(appRoot.Lifecycle, Is.Not.Null, "IAppLifecycleSource 未配線");
+
+            // Phase 19（T21-7）: 床の供給元と配信役も同じ流儀で解決されていること。
+            Assert.That(appRoot.FloorProvider, Is.Not.Null,
+                "IFloorSurfaceProvider 未配線（設計 01 §5.8.6）。AppRoot の _floorSurfaceProviderSource を確認。");
+
+            Assert.That(appRoot.FloorService, Is.Not.Null, "FloorSurfaceService 未配線");
+            Assert.That(appRoot.FloorService.Floor, Is.Not.Null, "起動直後でも床は非 null（I44）");
+            Assert.That(appRoot.FloorService.Floor.IsValid, Is.True, "公開する床は常に有効（I44）");
+
+            // グリッドへ床が渡っていること（未検出でもフォールバック床が渡る）。
+            var worldRenderer = Object.FindAnyObjectByType<Mrocks.App.World.WorldRenderer>(
+                FindObjectsInactive.Include);
+            Assert.That(worldRenderer, Is.Not.Null, "WorldRenderer がシーンにありません。");
+            Assert.That(worldRenderer.Floor, Is.Not.Null, "WorldRenderer が床を受け取っていません。");
 
             var platformInfo = Object.FindAnyObjectByType<Mrocks.Platform.Quest.QuestPlatformInfo>(
                 FindObjectsInactive.Include);
@@ -436,23 +571,40 @@ namespace Mrocks.Tests.PlayMode
         }
 
         /// <summary>
-        /// グリッドは床のみ（縦面なし）で、±10m に広がること。ユーザー決定 2026-11-29/30。
+        /// グリッドは床のみ（縦面なし）で、<b>床が無いときは ±10m の矩形</b>に広がること。
+        /// ユーザー決定 2026-11-29/30。設計 03 §1.6.5.6。
         /// </summary>
         /// <remarks>
+        /// <para>
         /// <b>実機指摘の回帰（`findings.md` §19.1 / §23）。</b>旧実装は縦面 2 枚（高さ 3m）が
         /// ユーザーの目の前と真横を横切っていて「グリッドが小さい」と見えていた。
         /// さらに ±5m では実際の操作位置から遠すぎたため ±10m へ広げた。
         /// メッシュの bounds で<b>高さ 0・広さ 20m</b> を固定する。
+        /// </para>
+        /// <para>
+        /// <b>Phase 19 で 2 本に分割した（設計 03 §1.6.5.6）。</b>シーンに MRUK が居るため床が
+        /// 検出されるとクリップされ、162 本にならない。ここでは
+        /// <see cref="Mrocks.App.World.WorldRenderer.SetFloor"/> に <c>null</c> を渡して
+        /// 「床が無い」状態を明示的に作り、<b>矩形の仕様</b>だけを固定する
+        /// （MRUK の有無に依存させない）。ポリゴン版は次テストが担う。
+        /// </para>
         /// </remarks>
         [UnityTest]
-        public IEnumerator GridRoot_Mesh_IsFloorOnlyAndTwentyMetersWide()
+        public IEnumerator GridRoot_Mesh_IsFloorOnly_WhenFloorUnavailable()
         {
             var grid = Object.FindAnyObjectByType<Mrocks.App.World.GridLineRenderer>(
                 FindObjectsInactive.Include);
+            var renderer = Object.FindAnyObjectByType<Mrocks.App.World.WorldRenderer>(
+                FindObjectsInactive.Include);
 
             Assert.That(grid, Is.Not.Null, "GridLineRenderer がシーンにありません。");
+            Assert.That(renderer, Is.Not.Null, "WorldRenderer がシーンにありません。");
 
             for (int i = 0; i < 10; i++) yield return null;
+
+            // 床が無い（未検出）状態を明示する。Scene に MRUK が居ても矩形の仕様は変わらない。
+            renderer.SetFloor(null);
+            yield return null;
 
             Assert.That(grid.LineCount, Is.EqualTo(Mrocks.App.World.GridLineSpec.TotalLineCount));
             Assert.That(grid.LineCount, Is.EqualTo(162), "±10m を 0.25m 刻みで 81 本 × 2 方向");
@@ -476,6 +628,175 @@ namespace Mrocks.Tests.PlayMode
             {
                 Assert.That(v.y, Is.EqualTo(0f).Within(1e-2f), $"Y が床から離れている頂点: {v}");
             }
+
+            // 後続テストへ影響しないよう、service が持っている床へ戻す（PlayMode は 1 シーンを使い回す）。
+            RestoreFloorFromService();
+            yield return null;
+        }
+
+        /// <summary>
+        /// <b>床ポリゴンを渡すとグリッドがその内側にクリップされる</b>（設計 03 §1.6.5 / 不変条件 I41）。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>MRUK の検出結果に依存させない。</b>Simulator の Prefab データソースは部屋を返すが、
+        /// その形は環境依存なので、ここでは<b>既知の矩形（±4m × ±3m）を注入</b>して
+        /// 「ポリゴンの内側だけに線が引かれる」ことだけを固定する。
+        /// </para>
+        /// <para>
+        /// <b>後続テストへの影響を残さない。</b>最後に <c>SetFloor(null)</c> で矩形へ戻す
+        /// （PlayMode は 1 シーンを使い回すため）。
+        /// </para>
+        /// </remarks>
+        [UnityTest]
+        public IEnumerator GridRoot_Mesh_IsClipped_InsideFloorPolygon()
+        {
+            var grid = Object.FindAnyObjectByType<Mrocks.App.World.GridLineRenderer>(
+                FindObjectsInactive.Include);
+            var renderer = Object.FindAnyObjectByType<Mrocks.App.World.WorldRenderer>(
+                FindObjectsInactive.Include);
+
+            Assert.That(grid, Is.Not.Null, "GridLineRenderer がシーンにありません。");
+            Assert.That(renderer, Is.Not.Null, "WorldRenderer がシーンにありません。");
+
+            for (int i = 0; i < 10; i++) yield return null;
+
+            // 原点を 0 に固定した既知の矩形。yaw 0 なのでワールド = フレームローカル。
+            var frame = new Mrocks.Core.Grid.GridFrame
+            {
+                Origin = Vector3.zero,
+                YawDegrees = 0f
+            };
+
+            var boundary = new List<Vector2>
+            {
+                new Vector2(-4f, -3f), new Vector2(4f, -3f),
+                new Vector2(4f, 3f), new Vector2(-4f, 3f)
+            };
+
+            var floor = Mrocks.Core.Grid.FloorRegion.Create(0f, boundary);
+
+            grid.Rebuild(frame, floor.BoundaryXZ);
+            yield return null;
+
+            Assert.That(grid.LineCount, Is.GreaterThan(0), "ポリゴン内に線が引かれている");
+            Assert.That(grid.LineCount, Is.LessThan(Mrocks.App.World.GridLineSpec.TotalLineCount),
+                "矩形より少ない本数（クリップされている）");
+
+            var filter = grid.GetComponent<MeshFilter>();
+            Assert.That(filter, Is.Not.Null);
+            Assert.That(filter.sharedMesh, Is.Not.Null, "メッシュが作られていません。");
+
+            Bounds bounds = filter.sharedMesh.bounds;
+            Assert.That(bounds.size.x, Is.LessThanOrEqualTo(8f + 1e-2f), $"bounds.x = {bounds.size.x}");
+            Assert.That(bounds.size.z, Is.LessThanOrEqualTo(6f + 1e-2f), $"bounds.z = {bounds.size.z}");
+            Assert.That(bounds.size.y, Is.EqualTo(0f).Within(1e-2f), "床のみ（縦面なし）");
+
+            // ★全頂点がポリゴンの内側（境界含む）にあること。Transform が原点・yaw を表すので
+            //   ローカル座標をワールドへ戻してから判定する。
+            //
+            //   ★許容値が要る理由: グリッドは「幅を持つ板ポリゴン」なので、線の中心がポリゴンの
+            //   境界ちょうど（z = -3 など）にあるとき、板の半分（主線で 3mm）が外側へはみ出す。
+            //   クリップは線の中心線に対して行う仕様なので、判定は板の半幅だけ広げた矩形で行う。
+            float tolerance = GridSpec.DisplayMajorLineWidthMeters * 0.5f + 1e-3f;
+            Rect allowed = floor.BoundsXZ;
+            allowed.xMin -= tolerance;
+            allowed.xMax += tolerance;
+            allowed.yMin -= tolerance;
+            allowed.yMax += tolerance;
+
+            foreach (Vector3 v in filter.sharedMesh.vertices)
+            {
+                Vector3 world = frame.LocalToWorld(new Vector3(v.x, 0f, v.z));
+
+                Assert.That(
+                    allowed.Contains(new Vector2(world.x, world.z)),
+                    Is.True,
+                    $"ポリゴンの外に線が出ている: world=({world.x:0.###}, {world.z:0.###})");
+            }
+
+            // 後続テストへ影響しないよう、service が持っている床（MRUK の検出結果 or フォールバック）へ戻す。
+            // ★ここで SetFloor(null) のままにすると、以降のテスト（PlatformImplementations_AreResolved）が
+            //   「WorldRenderer が床を受け取っていない」で落ちる（PlayMode は 1 シーンを使い回す）。
+            RestoreFloorFromService();
+            yield return null;
+        }
+
+        /// <summary>
+        /// <b>Phase 23（I47）: 新規ワールドの原点の高さは、検出した床の高さと一致する。</b>
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>これが今回の不具合の検出器</b>（「ブロックを置ける床面が実際の床より下で、
+        /// 最初のブロックが沈む」。<c>findings.md</c> §30）。修正前は
+        /// <c>AppRoot.GetHeadPosition</c> が y を 0 に落とし、<c>GridFrame.AtFeet</c> も
+        /// y を捨てていたので、床が y=0 に無い部屋では原点が現実の床と合わなかった。
+        /// </para>
+        /// <para>
+        /// <b>Simulator でも意味を持つテスト:</b> Simulator の床（MRUK の Prefab データソース）が
+        /// y = 0 にあるなら両辺が 0 で一致し、「<c>GetHeadPosition</c> が床の高さを渡す」経路が
+        /// 生きていることを確認できる。床が y ≠ 0 なら<b>その値がそのまま原点に入る</b>ことを確認できる。
+        /// <b>どちらでも落ちない</b>のがこのテストの要件（環境依存で落とさない）。
+        /// </para>
+        /// <para>
+        /// <b>許容値 1mm は <see cref="Mrocks.Core.Grid.GridFrame.HeightEpsilonMeters"/></b>
+        /// （設計 02 §2.1.2 (g) の食い違い検出と同じ桁）。
+        /// </para>
+        /// </remarks>
+        [UnityTest]
+        public IEnumerator Frame_OriginY_MatchesDetectedFloorHeight()
+        {
+            AppRoot appRoot = Object.FindAnyObjectByType<AppRoot>();
+            Assert.That(appRoot, Is.Not.Null, "AppRoot がシーンにありません。");
+
+            for (int i = 0; i < 10; i++) yield return null;
+
+            appRoot.RequestNewWorld();
+            yield return null;
+
+            Assert.That(appRoot.StateMachine.State, Is.EqualTo(AppState.WorldEditing), "編集モードへ入る");
+            Assert.That(appRoot.Session, Is.Not.Null, "セッションが作られていない");
+
+            // 起動直後の床（MRUK の検出結果 or フォールバック）。
+            appRoot.RefreshFloor();
+            yield return null;
+
+            var service = Object.FindAnyObjectByType<Mrocks.App.World.FloorSurfaceService>(
+                FindObjectsInactive.Include);
+            Assert.That(service, Is.Not.Null, "FloorSurfaceService がシーンにありません。");
+            Assert.That(service.Floor, Is.Not.Null, "床は null にならない（I44）");
+
+            float expected = service.Floor.HeightMeters;
+            float actual = appRoot.Session.World.Frame.Origin.y;
+
+            Assert.That(actual, Is.EqualTo(expected).Within(Mrocks.Core.Grid.GridFrame.HeightEpsilonMeters),
+                $"I47: 原点の高さ {actual:0.####}m が検出した床の高さ {expected:0.####}m と一致しない");
+
+            // 原点の高さがそのまま「最初のブロックの底面」になる（沈まない）。
+            Vector3 firstBlockMin =
+                appRoot.Session.World.Frame.CellMinToWorld(Mrocks.Core.Model.Int3.Zero);
+            Assert.That(firstBlockMin.y, Is.EqualTo(expected).Within(
+                    Mrocks.Core.Grid.GridFrame.HeightEpsilonMeters),
+                "最初のブロックの底面が現実の床に来る（沈まない）");
+
+            yield return ReturnToStartupMenu(appRoot);
+        }
+
+        /// <summary>
+        /// <see cref="Mrocks.App.World.FloorSurfaceService"/> が持っている床を <see cref="Mrocks.App.World.WorldRenderer"/> へ戻す。
+        /// </summary>
+        /// <remarks>
+        /// <b>矩形（<c>null</c>）で戻してはいけない。</b>PlayMode は 1 シーンを使い回すので、
+        /// 後続テストが「WorldRenderer が床を受け取っていない」で落ちる（実測で踏んだ）。
+        /// </remarks>
+        private static void RestoreFloorFromService()
+        {
+            var renderer = Object.FindAnyObjectByType<Mrocks.App.World.WorldRenderer>(
+                FindObjectsInactive.Include);
+            var service = Object.FindAnyObjectByType<Mrocks.App.World.FloorSurfaceService>(
+                FindObjectsInactive.Include);
+
+            if (renderer != null && service != null) renderer.SetFloor(service.Floor);
         }
     }
 }

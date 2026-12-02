@@ -2,6 +2,7 @@ namespace Mrocks.Tests.EditMode
 {
     using NUnit.Framework;
     using UnityEngine;
+    using UnityEngine.TestTools;
     using Mrocks.App.World;
     using Mrocks.Core.Grid;
     using Mrocks.Core.Model;
@@ -302,6 +303,160 @@ namespace Mrocks.Tests.EditMode
             AssertMaterial("Assets/Mrocks/Materials/BlockLit.mat", BlockMaterials.LitShaderName);
             AssertMaterial("Assets/Mrocks/Materials/BlockOutline.mat", BlockMaterials.UnlitShaderName);
             AssertMaterial("Assets/Mrocks/Materials/GridLine.mat", BlockMaterials.GridShaderName);
+        }
+
+        // ------------------------------------------------------------------
+        // T21-6: 床の配線（グリッドのクリップ）と例外隔離
+        // ------------------------------------------------------------------
+
+        /// <summary>
+        /// <see cref="WorldRenderer.SetFloor"/> に床を渡すとグリッドがクリップされ、
+        /// <b>ブロック描画は変わらない</b>。
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>床はワールドの有無と独立に反映される</b>（「部屋の事実」と「ワールドの事実」を混ぜない。
+        /// 設計 01 §5.8.1）。
+        /// </para>
+        /// <para>
+        /// <b>ここでグリッドが投げてもブロックは描かれる</b>ことも同時に固定する
+        /// （<c>findings.md</c> §22 の再発防止）。
+        /// </para>
+        /// </remarks>
+        [Test]
+        public void SetFloor_ClippedGrid_KeepsBlocksDrawable()
+        {
+            var renderer = CreateRendererWithGrid(out GridLineRenderer grid);
+
+            var world = new WorldData { Frame = GridFrame.Default };
+            world.Blocks.Add(new BlockData(new Int3(0, 0, 2), new Int3(2, 1, 2), BlockColorId.Red, 100));
+
+            renderer.Render(world);
+
+            Assert.AreEqual(GridLineSpec.TotalLineCount, grid.LineCount, "床が無ければ矩形で 162 本");
+            int buildsAfterRectangle = grid.BuildCount;
+
+            var floor = FloorRegion.Create(0f, new System.Collections.Generic.List<Vector2>
+            {
+                new Vector2(-4f, -3f), new Vector2(4f, -3f),
+                new Vector2(4f, 3f), new Vector2(-4f, 3f)
+            });
+
+            renderer.SetFloor(floor);
+
+            Assert.AreEqual(floor, renderer.Floor, "WorldRenderer が床を保持する");
+            Assert.AreEqual(buildsAfterRectangle + 1, grid.BuildCount, "床が届いたらメッシュを作り直す");
+            Assert.Less(grid.LineCount, GridLineSpec.TotalLineCount, "矩形より少ない本数にクリップされる");
+            Assert.AreEqual(1, renderer.DrawnCount, "★ブロックの描画は変わらない");
+
+            // 例外隔離: グリッドの失敗で床の反映が止まらない。
+            grid.RebuildFailureForTest = new System.InvalidOperationException("グリッド線の失敗（模擬）");
+            LogAssert.Expect(
+                LogType.Error,
+                new System.Text.RegularExpressions.Regex(@"グリッド線の再生成に失敗しました"));
+
+            Assert.DoesNotThrow(() => renderer.SetFloor(FloorRegion.Fallback(Vector3.zero)));
+
+            grid.RebuildFailureForTest = null;
+            Assert.AreEqual(1, renderer.DrawnCount, "グリッド失敗でもブロックは描かれたまま");
+        }
+
+        /// <summary>
+        /// <b>床が変わらない再設定ではメッシュを作り直さない</b>（不変条件 I41）。
+        /// </summary>
+        /// <remarks>
+        /// 原点再設定で毎回 162 本を再生成しないための固定。床は現実に固定なので、
+        /// <see cref="WorldRenderer.RefreshFrame"/> を呼んでもポリゴンの指紋は変わらない。
+        /// </remarks>
+        [Test]
+        public void RefreshFrame_WithSameFloor_DoesNotRebuildGridMesh()
+        {
+            var renderer = CreateRendererWithGrid(out GridLineRenderer grid);
+
+            var floor = FloorRegion.Create(0f, new System.Collections.Generic.List<Vector2>
+            {
+                new Vector2(-4f, -3f), new Vector2(4f, -3f),
+                new Vector2(4f, 3f), new Vector2(-4f, 3f)
+            });
+
+            renderer.SetFloor(floor);
+            int builds = grid.BuildCount;
+
+            for (int i = 1; i <= 3; i++)
+            {
+                renderer.RefreshFrame(new GridFrame { Origin = new Vector3(i, 0f, -i), YawDegrees = 0f });
+            }
+
+            Assert.AreEqual(builds, grid.BuildCount, "原点だけの変更ではメッシュを作り直さない");
+            Assert.AreEqual(new Vector3(3f, 0f, -3f), grid.Frame.Origin, "Transform は追従する");
+
+            // 床を外せば矩形へ戻す（作り直す）。
+            renderer.SetFloor(null);
+            Assert.AreEqual(builds + 1, grid.BuildCount, "床が無くなったら矩形へ戻す");
+            Assert.AreEqual(GridLineSpec.TotalLineCount, grid.LineCount);
+        }
+
+        /// <summary>
+        /// <b>yaw を変えて再描画するとブロックの Transform が動く</b>（設計 02 §2.5.5 / D35）。
+        /// </summary>
+        /// <remarks>
+        /// <b>「セル座標を保持する」の見た目の側面。</b>データ（<c>Cell</c>）は変わらないが、
+        /// 座標系が回るのでブロックは回転して動く。位置が <c>CellCenterToWorld</c> と一致し、
+        /// 回転が新しい yaw になることを固定する。
+        /// </remarks>
+        [Test]
+        public void Render_WithChangedYaw_MovesBlockTransforms()
+        {
+            var renderer = CreateRendererWithGrid(out _);
+
+            var world = new WorldData { Frame = new GridFrame { Origin = new Vector3(1f, 0f, 2f), YawDegrees = 0f } };
+            world.Blocks.Add(new BlockData(new Int3(2, 0, 1), new Int3(1, 1, 1), BlockColorId.Green, 100));
+
+            renderer.Render(world);
+            Assert.AreEqual(1, renderer.DrawnCount);
+
+            Transform block = renderer.Pool.Active[0].transform;
+            Assert.IsNotNull(block, "ブロックが 1 個描かれている");
+
+            Vector3 before = block.position;
+            float yawBefore = block.rotation.eulerAngles.y;
+
+            // 同じセルのまま yaw だけ 90° 回す。
+            world.Frame = new GridFrame { Origin = world.Frame.Origin, YawDegrees = 90f };
+            renderer.Render(world);
+
+            Assert.AreEqual(1, renderer.DrawnCount);
+            Assert.AreEqual(90f, block.rotation.eulerAngles.y, 1e-2f, "回転が追随する");
+            Assert.AreNotEqual(before, block.position, "見た目ではブロックが動く");
+
+            Assert.AreEqual(
+                world.Frame.CellCenterToWorld(world.Blocks[0].Cell, world.Blocks[0].SizeCells),
+                block.position,
+                "位置は新しい yaw の CellCenterToWorld と一致する");
+
+            Assert.AreNotEqual(yawBefore, block.rotation.eulerAngles.y);
+        }
+
+        /// <summary>グリッド線付きの <see cref="WorldRenderer"/> を作る（T21-6 用）。</summary>
+        private WorldRenderer CreateRendererWithGrid(out GridLineRenderer grid)
+        {
+            var gridGo = new GameObject("GridLines", typeof(MeshFilter), typeof(MeshRenderer));
+            gridGo.transform.SetParent(_root.transform, worldPositionStays: false);
+            grid = gridGo.AddComponent<GridLineRenderer>();
+
+            var originGo = new GameObject("OriginMarker", typeof(MeshFilter), typeof(MeshRenderer));
+            originGo.transform.SetParent(_root.transform, worldPositionStays: false);
+            var origin = originGo.AddComponent<OriginMarkerRenderer>();
+
+            var rendererGo = new GameObject("WorldRenderer");
+            rendererGo.transform.SetParent(_root.transform, worldPositionStays: false);
+
+            WorldRenderer renderer = rendererGo.AddComponent<WorldRenderer>();
+
+            // Awake のシーン探索に依存させない（テストの決定性のため明示注入）。
+            renderer.InjectReferencesForTest(grid, origin, null);
+
+            return renderer;
         }
 
         private static void AssertMaterial(string path, string expectedShader)
